@@ -7,10 +7,10 @@ A plug-and-play bilingual subtitle mod for **Ren'Py 7.x and 8.x** games. Display
 
 ## 2. Installation & Usage
 * **Compatibility**: Most Ren'Py games (Windows & macOS).
-* **Requirement**: At least one translation pack installed in `game/tl/`.
+* **Requirement**: At least 2 languages installed.
 * **Installation**:
   1. Download **`Bilingual_OSD.rpy`**.
-  2. Place it in your game's **`game/`** directory (`YourGame/game/Bilingual_OSD.rpy`).
+  2. Place it in your game's **`game/`** directory (`RenpyGame/game/Bilingual_OSD.rpy`).
   3. Launch the game.
 * **Controls**:
   * Press **`Home`** in-game to toggle the settings panel.
