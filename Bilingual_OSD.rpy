@@ -1,0 +1,1492 @@
+# ┌──────┬───────────────────────────────────────────────────────────────────────────────┬────────────┐
+# │ MOD  │ Bilingual OSD v8.6 (Unified Resolution Scaling & Save Compatibility Edition)  │ 2026-12-15 │
+# └──────┴───────────────────────────────────────────────────────────────────────────────┴────────────┘
+
+init 999 python:
+    import sys as _ub_sys
+    import os as _ub_os
+    import io as _ub_io
+    import re as _ub_re
+    import pickle as _ub_pickle
+
+    _UB_IS_PY2 = getattr(renpy, "PY2", _ub_sys.version_info[0] < 3)
+    _ub_text_type = unicode if _UB_IS_PY2 else str
+    _ub_string_types = (str, unicode) if _UB_IS_PY2 else (str,)
+
+    def _ub_to_text(s):
+        if s is None:
+            return u""
+        if isinstance(s, _ub_text_type):
+            return s
+        if isinstance(s, bytes):
+            return s.decode("utf-8", "ignore")
+        return _ub_text_type(s)
+
+    def _ub_unescape_renpy(s):
+        return s.replace(u'\\"', u'"').replace(u"\\'", u"'").replace(u"\\n", u"\n").replace(u"\\\\", u"\\")
+
+    # 5 Curated Fonts with dedicated Regular / Bold / Italic / Bold-Italic font files
+    _UB_FONT_FAMILIES = [
+        (u"Microsoft YaHei", {
+            "regular": [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\msyh.ttf"],
+            "bold":    [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyhbd.ttf"],
+        }),
+        (u"Segoe UI", {
+            "regular":     [r"C:\Windows\Fonts\segoeui.ttf"],
+            "bold":        [r"C:\Windows\Fonts\segoeuib.ttf"],
+            "italic":      [r"C:\Windows\Fonts\segoeuii.ttf"],
+            "bold_italic": [r"C:\Windows\Fonts\segoeuiz.ttf"],
+        }),
+        (u"Arial", {
+            "regular":     [r"C:\Windows\Fonts\arial.ttf", "/Library/Fonts/Arial.ttf"],
+            "bold":        [r"C:\Windows\Fonts\arialbd.ttf", "/Library/Fonts/Arial Bold.ttf"],
+            "italic":      [r"C:\Windows\Fonts\ariali.ttf", "/Library/Fonts/Arial Italic.ttf"],
+            "bold_italic": [r"C:\Windows\Fonts\arialbi.ttf", "/Library/Fonts/Arial Bold Italic.ttf"],
+        }),
+        (u"Verdana", {
+            "regular":     [r"C:\Windows\Fonts\verdana.ttf", "/Library/Fonts/Verdana.ttf"],
+            "bold":        [r"C:\Windows\Fonts\verdanab.ttf", "/Library/Fonts/Verdana Bold.ttf"],
+            "italic":      [r"C:\Windows\Fonts\verdanai.ttf", "/Library/Fonts/Verdana Italic.ttf"],
+            "bold_italic": [r"C:\Windows\Fonts\verdanaz.ttf", "/Library/Fonts/Verdana Bold Italic.ttf"],
+        }),
+        (u"Georgia", {
+            "regular":     [r"C:\Windows\Fonts\georgia.ttf", "/Library/Fonts/Georgia.ttf"],
+            "bold":        [r"C:\Windows\Fonts\georgiab.ttf", "/Library/Fonts/Georgia Bold.ttf"],
+            "italic":      [r"C:\Windows\Fonts\georgiai.ttf", "/Library/Fonts/Georgia Italic.ttf"],
+            "bold_italic": [r"C:\Windows\Fonts\georgiaz.ttf", "/Library/Fonts/Georgia Bold Italic.ttf"],
+        }),
+    ]
+
+    _UB_EXCLUDED_LANGS = (
+        "arab", "hebr", "pers", "farsi", "urdu", "hindi", "beng", "thai", "viet", "khm", "myan"
+    )
+
+    _UB_LANG_NAMES = {
+        "english": u"English",
+        "template": u"English",
+        "en": u"English",
+        "chinese": u"Chinese (Simplified)",
+        "schinese": u"Chinese (Simplified)",
+        "tchinese": u"Chinese (Traditional)",
+        "chinese_trad": u"Chinese (Traditional)",
+        "zh": u"Chinese",
+        "cn": u"Chinese",
+        "french": u"French",
+        "francais": u"French",
+        "fr": u"French",
+        "spanish": u"Spanish",
+        "spanish_spanish": u"Spanish (Spain)",
+        "espanol": u"Spanish",
+        "es": u"Spanish",
+        "german": u"German",
+        "deutsch": u"German",
+        "de": u"German",
+        "italian": u"Italian",
+        "italiano": u"Italian",
+        "it": u"Italian",
+        "portuguese": u"Portuguese",
+        "portugues": u"Portuguese",
+        "pt": u"Portuguese",
+        "russian": u"Russian",
+        "rus": u"Russian",
+        "ru": u"Russian",
+        "japanese": u"Japanese",
+        "jp": u"Japanese",
+        "ja": u"Japanese",
+        "korean": u"Korean",
+        "ko": u"Korean",
+        "kr": u"Korean",
+        "polish": u"Polish",
+        "pl": u"Polish",
+        "turkish": u"Turkish",
+        "tr": u"Turkish",
+        "dutch": u"Dutch",
+        "nl": u"Dutch",
+        "chech": u"Czech",
+        "czech": u"Czech",
+        "cs": u"Czech",
+        "indonesian": u"Indonesian",
+        "id": u"Indonesian",
+        "none": u"Hidden",
+    }
+
+    def _ub_ui_scale():
+        sh = float(getattr(renpy.config, "screen_height", 1080) or 1080)
+        sw = float(getattr(renpy.config, "screen_width", 1920) or 1920)
+        # Normalize against 1080p virtual canvas while capping width on non-16:9 screens
+        s_h = sh / 1080.0
+        s_w = (sw * 0.68) / 860.0
+        return max(0.55, min(2.5, min(s_h, s_w)))
+
+    def _ub_px(v):
+        return max(1, int(round(v * _ub_ui_scale())))
+
+    class UniversalBilingualOSD(object):
+        def __init__(self):
+            self.log_path = _ub_os.path.join(renpy.config.basedir, "ub_debug.txt")
+            self.logs = []
+            self.hooked = []
+
+            self.cn_lang = None
+            self.fr_lang = None
+            self.en_lang = None
+            self.has_any_translation = False
+
+            self.lang_choices = []
+            self.available_fonts = []
+            self.font_cache_map = {}
+            self._registered_font_dirs = set()
+
+            self.dialogue_db = {}
+            self.string_db = {}
+            self.current_say_tid = None
+            self.last_preview_tid = None
+            self.last_preview_raw = u""
+            self.last_preview_prefix = u""
+            self.last_preview_suffix = u""
+
+            self.open_dropdown = None
+
+            self.err_count = 0
+            self.say_count = 0
+
+            self.cfg = {
+                "top_lang": "none",
+                "top_font": u"Microsoft YaHei",
+                "top_size": -3,
+                "top_bold": True,
+                "top_italic": False,
+                "bot_lang": "none",
+                "bot_font": u"Segoe UI",
+                "bot_size": -3,
+                "bot_bold": False,
+                "bot_italic": False,
+            }
+
+        def log(self, msg):
+            self.logs.append(_ub_to_text(msg))
+            try:
+                with _ub_io.open(self.log_path, "w", encoding="utf-8") as f:
+                    f.write(u"\n".join(self.logs))
+            except Exception:
+                pass
+
+        def get_active_cfg(self):
+            """Always sync from persistent so Ren'Py rollback never reverts user changes."""
+            saved = getattr(renpy.game.persistent, "_ub_game_cfg_v8", None)
+            if not isinstance(saved, dict):
+                saved = getattr(renpy.game.persistent, "_ub_game_cfg_v7", None)
+            if isinstance(saved, dict):
+                for k, v in saved.items():
+                    if self.cfg.get(k) != v:
+                        self.cfg[k] = v
+            return self.cfg
+
+        def _mount_font_dir(self, font_dir):
+            if not font_dir or font_dir in self._registered_font_dirs:
+                return
+            if _ub_os.path.isdir(font_dir):
+                self._registered_font_dirs.add(font_dir)
+                if font_dir not in renpy.config.searchpath:
+                    renpy.config.searchpath.append(font_dir)
+                try:
+                    if hasattr(renpy.loader, "add_auto"):
+                        renpy.loader.add_auto(font_dir)
+                except Exception:
+                    pass
+                self.log(u"Mounted system font searchpath (zero-copy): {}".format(font_dir))
+
+        def scan_system_fonts(self):
+            self.available_fonts = []
+            for label, variants in _UB_FONT_FAMILIES:
+                found_variants = {}
+                for var_key, paths in variants.items():
+                    for p in paths:
+                        if _ub_os.path.exists(p):
+                            found_variants[var_key] = p
+                            self._mount_font_dir(_ub_os.path.dirname(p))
+                            break
+                if "regular" in found_variants:
+                    self.available_fonts.append((label, found_variants))
+            self.log(u"Available Fonts: {}".format([x[0] for x in self.available_fonts]))
+
+        def resolve_font_variant(self, font_label, is_bold, is_italic):
+            if not self.available_fonts:
+                return None, is_bold, is_italic
+
+            target_variants = None
+            for label, variants in self.available_fonts:
+                if label == font_label:
+                    target_variants = variants
+                    break
+            if target_variants is None:
+                font_label, target_variants = self.available_fonts[0]
+
+            want_key = "regular"
+            need_faux_b = False
+            need_faux_i = False
+
+            if is_bold and is_italic:
+                if "bold_italic" in target_variants:
+                    want_key = "bold_italic"
+                elif "bold" in target_variants:
+                    want_key = "bold"
+                    need_faux_i = True
+                elif "italic" in target_variants:
+                    want_key = "italic"
+                    need_faux_b = True
+                else:
+                    want_key = "regular"
+                    need_faux_b = True
+                    need_faux_i = True
+            elif is_bold:
+                if "bold" in target_variants:
+                    want_key = "bold"
+                else:
+                    want_key = "regular"
+                    need_faux_b = True
+            elif is_italic:
+                if "italic" in target_variants:
+                    want_key = "italic"
+                else:
+                    want_key = "regular"
+                    need_faux_i = True
+
+            cache_key = (font_label, want_key)
+            if cache_key in self.font_cache_map:
+                return self.font_cache_map[cache_key], need_faux_b, need_faux_i
+
+            src_path = target_variants.get(want_key) or target_variants.get("regular")
+            if not src_path or not _ub_os.path.exists(src_path):
+                return None, is_bold, is_italic
+
+            self._mount_font_dir(_ub_os.path.dirname(src_path))
+            base_name = _ub_os.path.basename(src_path)
+
+            self.font_cache_map[cache_key] = base_name
+            return base_name, need_faux_b, need_faux_i
+
+        def get_default_font_label(self):
+            if self.available_fonts:
+                avail_names = [x[0] for x in self.available_fonts]
+                if u"Microsoft YaHei" in avail_names:
+                    return u"Microsoft YaHei"
+                return avail_names[0]
+            return u"Microsoft YaHei"
+
+        def build_default_cfg(self):
+            en_key = self.en_lang if self.en_lang else "__default_en__"
+
+            if self.cn_lang and self.fr_lang:
+                t_lang, b_lang = self.cn_lang, self.fr_lang
+            elif self.cn_lang:
+                t_lang, b_lang = self.cn_lang, en_key
+            elif self.fr_lang:
+                t_lang, b_lang = self.fr_lang, en_key
+            else:
+                t_lang, b_lang = en_key, "none"
+
+            return {
+                "top_lang": t_lang,
+                "top_font": u"Microsoft YaHei",
+                "top_size": -3,
+                "top_bold": True,
+                "top_italic": False,
+                "bot_lang": b_lang,
+                "bot_font": u"Segoe UI",
+                "bot_size": -3,
+                "bot_bold": False,
+                "bot_italic": False,
+            }
+
+        def load_or_init_persistent_cfg(self):
+            default_cfg = self.build_default_cfg()
+            saved = getattr(renpy.game.persistent, "_ub_game_cfg_v8", None)
+            if not isinstance(saved, dict):
+                saved = getattr(renpy.game.persistent, "_ub_game_cfg_v7", None)
+            if isinstance(saved, dict):
+                merged = dict(default_cfg)
+                merged.update(saved)
+                valid_langs = set(self.lang_choices)
+                if merged.get("top_lang") not in valid_langs:
+                    merged["top_lang"] = default_cfg["top_lang"]
+                if merged.get("bot_lang") not in valid_langs:
+                    merged["bot_lang"] = default_cfg["bot_lang"]
+                valid_fonts = set(x[0] for x in self.available_fonts)
+                if valid_fonts:
+                    if merged.get("top_font") not in valid_fonts:
+                        merged["top_font"] = default_cfg["top_font"]
+                    if merged.get("bot_font") not in valid_fonts:
+                        merged["bot_font"] = default_cfg["bot_font"]
+                self.cfg = merged
+                self.save_persistent_cfg()
+            else:
+                self.cfg = default_cfg
+                self.save_persistent_cfg()
+
+        def save_persistent_cfg(self):
+            try:
+                renpy.game.persistent._ub_game_cfg_v8 = dict(self.cfg)
+                renpy.save_persistent()
+            except Exception as e:
+                self.log(u"Save persistent err: {}".format(e))
+
+        def reset_cfg(self):
+            self.open_dropdown = None
+            self.cfg = self.build_default_cfg()
+            self.save_persistent_cfg()
+            try:
+                renpy.restart_interaction()
+            except Exception:
+                pass
+
+        def close_panel(self):
+            self.open_dropdown = None
+            self.save_persistent_cfg()
+            renpy.hide_screen("_ub_osd_panel")
+
+        def apply_and_close(self):
+            self.open_dropdown = None
+            self.save_persistent_cfg()
+            renpy.hide_screen("_ub_osd_panel")
+            try:
+                renpy.restart_interaction()
+            except Exception:
+                pass
+
+        def toggle_dropdown(self, dd_id):
+            if self.open_dropdown == dd_id:
+                self.open_dropdown = None
+            else:
+                self.open_dropdown = dd_id
+
+        def select_lang(self, slot, lang_key):
+            self.get_active_cfg()
+            self.cfg[slot + "_lang"] = lang_key
+            self.open_dropdown = None
+            self.save_persistent_cfg()
+
+        def select_font(self, slot, font_label):
+            self.get_active_cfg()
+            self.cfg[slot + "_font"] = font_label
+            self.open_dropdown = None
+            self.save_persistent_cfg()
+
+        def step_size(self, slot, delta):
+            self.get_active_cfg()
+            self.open_dropdown = None
+            key = slot + "_size"
+            val = int(self.cfg.get(key, -3)) + delta
+            val = max(-12, min(12, val))
+            self.cfg[key] = val
+            self.save_persistent_cfg()
+
+        def toggle_flag(self, slot, flag):
+            self.get_active_cfg()
+            self.open_dropdown = None
+            key = slot + "_" + flag
+            self.cfg[key] = not bool(self.cfg.get(key, False))
+            self.save_persistent_cfg()
+
+        def get_lang_display(self, key):
+            if key == "__default_en__":
+                return u"English"
+            if key == "none":
+                return u"Hidden"
+            low = _ub_to_text(key).lower()
+            if low in _UB_LANG_NAMES:
+                return _UB_LANG_NAMES[low]
+            return _ub_to_text(key).replace(u"_", u" ").title()
+
+        def _extract_stmts(self, stmts, target_langs):
+            if not stmts:
+                return
+            for stmt in stmts:
+                cls_name = type(stmt).__name__
+                if cls_name == "Translate":
+                    lang = getattr(stmt, "language", None)
+                    if lang in target_langs:
+                        tid = getattr(stmt, "identifier", None)
+                        if tid:
+                            lines = []
+                            for child in getattr(stmt, "block", []):
+                                if type(child).__name__ == "Say":
+                                    w = getattr(child, "what", None)
+                                    if w:
+                                        lines.append(_ub_to_text(w))
+                            if lines:
+                                self.dialogue_db[lang][tid] = u"\n".join(lines)
+                elif cls_name == "TranslateString":
+                    lang = getattr(stmt, "language", None)
+                    if lang in target_langs:
+                        old_s = getattr(stmt, "old", None)
+                        new_s = getattr(stmt, "new", None)
+                        if old_s and new_s:
+                            self.string_db[lang][_ub_to_text(old_s)] = _ub_to_text(new_s)
+                elif cls_name == "Say":
+                    if None in target_langs:
+                        tid = getattr(stmt, "identifier", None)
+                        w = getattr(stmt, "what", None)
+                        if tid and w and tid not in self.dialogue_db[None]:
+                            self.dialogue_db[None][tid] = _ub_to_text(w)
+
+        def _load_rpyc_stmts(self, fn):
+            try:
+                f = renpy.loader.load(fn)
+                try:
+                    raw_data = renpy.game.script.read_rpyc_data(f, 1)
+                finally:
+                    f.close()
+
+                if raw_data:
+                    unpacked = _ub_pickle.loads(raw_data)
+                    if isinstance(unpacked, tuple) and len(unpacked) >= 2:
+                        return unpacked[1]
+                    if isinstance(unpacked, list):
+                        return unpacked
+            except Exception as e:
+                if self.err_count < 3:
+                    self.err_count += 1
+                    self.log(u"[RPYC Err] {}: {}".format(fn, e))
+            return []
+
+        def _parse_rpy_file(self, fn, target_langs):
+            try:
+                f = renpy.loader.load(fn)
+                try:
+                    content = f.read().decode("utf-8", "ignore")
+                finally:
+                    f.close()
+            except Exception as e:
+                if self.err_count < 3:
+                    self.err_count += 1
+                    self.log(u"[RPY Err] {}: {}".format(fn, e))
+                return
+
+            header_re = _ub_re.compile(r'^\s*translate\s+([a-zA-Z0-9_]+)\s+([a-zA-Z0-9_]+)\s*:')
+            quote_re = _ub_re.compile(r'(?<!\\)"((?:\\.|[^"\\])*)"')
+            old_re = _ub_re.compile(r'^\s*old\s+"((?:\\.|[^"\\])*)"')
+            new_re = _ub_re.compile(r'^\s*new\s+"((?:\\.|[^"\\])*)"')
+
+            cur_lang = None
+            cur_tid = None
+            is_strings = False
+            pending_old = None
+            say_buf = []
+
+            def flush_say():
+                if cur_lang in target_langs and cur_tid and say_buf:
+                    self.dialogue_db[cur_lang][cur_tid] = u"\n".join(say_buf)
+
+            for raw_line in content.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith(u"#"):
+                    continue
+
+                m_head = header_re.match(raw_line)
+                if m_head:
+                    flush_say()
+                    say_buf = []
+                    pending_old = None
+                    cur_lang = m_head.group(1)
+                    blk_name = m_head.group(2)
+                    if blk_name == u"strings":
+                        is_strings = True
+                        cur_tid = None
+                    else:
+                        is_strings = False
+                        cur_tid = blk_name
+                    continue
+
+                if cur_lang not in target_langs:
+                    continue
+
+                if is_strings:
+                    m_old = old_re.match(raw_line)
+                    if m_old:
+                        pending_old = _ub_unescape_renpy(m_old.group(1))
+                        continue
+                    m_new = new_re.match(raw_line)
+                    if m_new and pending_old is not None:
+                        self.string_db[cur_lang][pending_old] = _ub_unescape_renpy(m_new.group(1))
+                        pending_old = None
+                elif cur_tid:
+                    matches = quote_re.findall(line)
+                    if matches and not line.startswith((u"voice ", u"play ", u"stop ", u"sound ")):
+                        say_buf.append(_ub_unescape_renpy(matches[-1]))
+
+            flush_say()
+
+        def init_all(self):
+            self.log(u"=== Bilingual OSD v8.6 Log Start ===")
+            self.scan_system_fonts()
+
+            langs = set()
+            translator = getattr(renpy.game.script, "translator", None)
+            if translator:
+                if hasattr(translator, "languages"):
+                    langs.update(translator.languages)
+                if hasattr(translator, "strings"):
+                    langs.update(translator.strings.keys())
+
+            try:
+                for fn in renpy.list_files():
+                    if fn.lower().startswith("tl/"):
+                        parts = fn.split("/")
+                        if len(parts) >= 3 and parts[1].lower() != "none":
+                            langs.add(parts[1])
+            except Exception:
+                pass
+
+            filtered_langs = []
+            for l in sorted([_ub_to_text(x) for x in langs if x]):
+                low = l.lower()
+                if any(ex in low for ex in _UB_EXCLUDED_LANGS):
+                    self.log(u"Excluded complex script language: {}".format(l))
+                    continue
+                filtered_langs.append(l)
+
+            cn_list = []
+            en_candidates = []
+            for l in filtered_langs:
+                low = l.lower()
+                if any(k in low for k in ("schin", "chin", "zh", "cn", u"中文", u"汉", u"简")):
+                    cn_list.append(l)
+                elif not self.fr_lang and any(k in low for k in ("fren", "fran", "fr")):
+                    self.fr_lang = l
+                elif any(k in low for k in ("engl", "en", "templ")):
+                    en_candidates.append(l)
+
+            if cn_list:
+                cn_list.sort(key=lambda x: (0 if "s" in x.lower() or "chin" == x.lower() else 1, len(x)))
+                self.cn_lang = cn_list[0]
+
+            if en_candidates:
+                en_candidates.sort(key=lambda x: (0 if "engl" in x.lower() else 1, len(x)))
+                self.en_lang = en_candidates[0]
+
+            self.has_any_translation = len(filtered_langs) > 0
+            if not self.has_any_translation:
+                self.log(u"Only default language detected, patch inactive.")
+                return
+
+            target_langs = set([None])
+            for l in filtered_langs:
+                target_langs.add(l)
+
+            for l in target_langs:
+                self.dialogue_db[l] = {}
+                self.string_db[l] = {}
+
+            all_files = renpy.list_files()
+            rpyc_set = set(fn.lower() for fn in all_files if fn.lower().endswith(".rpyc"))
+
+            for fn in all_files:
+                fn_low = fn.lower()
+                if fn_low.startswith("tl/"):
+                    parts = fn.split("/")
+                    if len(parts) >= 3 and parts[1] in target_langs:
+                        if fn_low.endswith(".rpyc"):
+                            stmts = self._load_rpyc_stmts(fn)
+                            self._extract_stmts(stmts, target_langs)
+                        elif fn_low.endswith(".rpy"):
+                            if (fn_low + "c") not in rpyc_set:
+                                self._parse_rpy_file(fn, target_langs)
+
+            self._extract_stmts(getattr(renpy.game.script, "all_stmts", []), target_langs)
+
+            if translator and hasattr(translator, "strings"):
+                for l in target_langs:
+                    if l is None:
+                        continue
+                    sobj = translator.strings.get(l)
+                    tdict = getattr(sobj, "translations", None) if sobj else None
+                    if isinstance(tdict, dict):
+                        for k, v in tdict.items():
+                            self.string_db[l][_ub_to_text(k)] = _ub_to_text(v)
+
+            self.lang_choices = []
+            seen_labels = set()
+
+            def _add_choice(key):
+                lbl = self.get_lang_display(key)
+                if lbl not in seen_labels:
+                    seen_labels.add(lbl)
+                    self.lang_choices.append(key)
+
+            if self.cn_lang:
+                _add_choice(self.cn_lang)
+            if self.fr_lang:
+                _add_choice(self.fr_lang)
+            if self.en_lang:
+                _add_choice(self.en_lang)
+            else:
+                _add_choice("__default_en__")
+
+            for l in filtered_langs:
+                if l.lower() == "template":
+                    continue
+                if len(self.dialogue_db.get(l, {})) == 0 and len(self.string_db.get(l, {})) < 150:
+                    self.log(u"Skipped empty language pack: {}".format(l))
+                    continue
+                _add_choice(l)
+
+            self.lang_choices.append("none")
+
+            self.load_or_init_persistent_cfg()
+            self.log(u"Detected Langs: {} (en_lang={}) | Screen: {}x{} (scale={:.3f}) | Cfg: {}".format(
+                self.lang_choices, self.en_lang,
+                getattr(renpy.config, "screen_width", 0),
+                getattr(renpy.config, "screen_height", 0),
+                _ub_ui_scale(), self.cfg))
+
+            for l in filtered_langs:
+                self.log(u"DB [{}]: dialogue={}, strings={}".format(
+                    l, len(self.dialogue_db[l]), len(self.string_db[l])))
+
+        def lookup_lang_key(self, key, tid, raw_what):
+            if not key or key == "none":
+                return u""
+            if key == "__default_en__":
+                res = self.dialogue_db.get(None, {}).get(tid, u"")
+                if not res and "template" in self.dialogue_db:
+                    res = self.dialogue_db["template"].get(tid, u"")
+                return res if res else raw_what
+
+            res = self.dialogue_db.get(key, {}).get(tid, u"")
+            if not res:
+                res = self.string_db.get(key, {}).get(raw_what, u"")
+            if not res and key == self.en_lang:
+                res = self.dialogue_db.get(None, {}).get(tid, u"")
+                if not res and "template" in self.dialogue_db:
+                    res = self.dialogue_db["template"].get(tid, u"")
+                if not res:
+                    res = raw_what
+            return res
+
+        def style_line(self, text, slot, prefix=u"", suffix=u""):
+            if not text:
+                return u""
+            cfg = self.get_active_cfg()
+            font_label = cfg.get(slot + "_font")
+            is_bold = bool(cfg.get(slot + "_bold"))
+            is_italic = bool(cfg.get(slot + "_italic"))
+
+            font_rel, need_faux_b, need_faux_i = self.resolve_font_variant(font_label, is_bold, is_italic)
+
+            inner = text
+            if need_faux_b:
+                inner = u"{b}" + inner + u"{/b}"
+            if need_faux_i:
+                inner = u"{i}" + inner + u"{/i}"
+
+            if font_rel:
+                inner = u"{font=" + font_rel + u"}" + inner + u"{/font}"
+
+            out = prefix + inner + suffix
+
+            sz = int(cfg.get(slot + "_size", 0))
+            if sz > 0:
+                out = u"{size=+" + _ub_text_type(sz) + u"}" + out + u"{/size}"
+            elif sz < 0:
+                out = u"{size=" + _ub_text_type(sz) + u"}" + out + u"{/size}"
+
+            return out
+
+        def _extract_speaker_quotes(self, who):
+            if who is None:
+                return u"", u""
+            try:
+                p = _ub_to_text(getattr(who, "what_prefix", u""))
+                s = _ub_to_text(getattr(who, "what_suffix", u""))
+                return p, s
+            except Exception:
+                return u"", u""
+
+        def _strip_outer_quotes(self, text, prefix, suffix):
+            t = text.strip()
+            if prefix and suffix and t.startswith(prefix) and t.endswith(suffix) and len(t) >= len(prefix) + len(suffix):
+                return t[len(prefix):len(t) - len(suffix)].strip()
+            pairs = [(u'"', u'"'), (u'“', u'”'), (u'«', u'»')]
+            for lp, rp in pairs:
+                if t.startswith(lp) and t.endswith(rp) and len(t) >= len(lp) + len(rp):
+                    return t[len(lp):len(t) - len(rp)].strip()
+            return t
+
+        def format_pair(self, tid, raw_what, prefix=u"", suffix=u""):
+            cfg = self.get_active_cfg()
+            top_key = cfg.get("top_lang", "none")
+            bot_key = cfg.get("bot_lang", "none")
+
+            t1 = self.lookup_lang_key(top_key, tid, raw_what).strip()
+            t2 = self.lookup_lang_key(bot_key, tid, raw_what).strip()
+
+            en_key = self.en_lang if self.en_lang else "__default_en__"
+            if not t1 and self.fr_lang and top_key == self.fr_lang and bot_key != en_key:
+                t1 = self.lookup_lang_key(en_key, tid, raw_what).strip()
+            if not t2 and self.fr_lang and bot_key == self.fr_lang and top_key != en_key:
+                t2 = self.lookup_lang_key(en_key, tid, raw_what).strip()
+
+            if not prefix and not suffix:
+                for lp, rp in [(u'"', u'"'), (u'“', u'”')]:
+                    if raw_what.strip().startswith(lp) and raw_what.strip().endswith(rp):
+                        prefix, suffix = lp, rp
+                        break
+
+            t1_clean = self._strip_outer_quotes(t1, prefix, suffix) if t1 else u""
+            t2_clean = self._strip_outer_quotes(t2, prefix, suffix) if t2 else u""
+
+            styled_lines = []
+            if t1_clean:
+                styled_lines.append(self.style_line(t1_clean, "top", prefix, suffix))
+            if t2_clean and t2_clean != t1_clean:
+                styled_lines.append(self.style_line(t2_clean, "bot", prefix, suffix))
+
+            if not styled_lines:
+                return prefix + raw_what + suffix
+            return u"\n".join(styled_lines)
+
+        def build_text(self, who, what):
+            if not self.has_any_translation or not isinstance(what, _ub_string_types):
+                return what
+
+            raw_what = _ub_to_text(what)
+            tid = self.current_say_tid or getattr(renpy.game.context(), "translate_identifier", None)
+
+            prefix, suffix = self._extract_speaker_quotes(who)
+
+            self.last_preview_tid = tid
+            self.last_preview_raw = raw_what
+            self.last_preview_prefix = prefix
+            self.last_preview_suffix = suffix
+
+            final_text = self.format_pair(tid, raw_what, prefix, suffix)
+
+            if self.say_count < 5:
+                self.say_count += 1
+                self.log(u"[Say #{}] tid={} | quote=({},{}) | out={}".format(
+                    self.say_count, tid, prefix, suffix, final_text.replace(u"\n", u" / ")))
+
+            return final_text
+
+        def get_preview_text(self):
+            cfg = self.get_active_cfg()
+            if self.last_preview_tid or self.last_preview_raw:
+                return self.format_pair(
+                    self.last_preview_tid,
+                    self.last_preview_raw,
+                    self.last_preview_prefix,
+                    self.last_preview_suffix
+                )
+
+            samples = {
+                "cn": u"这是一段实时双语排版预览文本。",
+                "fr": u"Ceci est un aperçu en temps réel du texte bilingue.",
+                "en": u"This is a real-time preview of the bilingual subtitle.",
+            }
+            def _sample_for(key):
+                if not key or key == "none":
+                    return u""
+                if self.cn_lang and key == self.cn_lang:
+                    return samples["cn"]
+                if self.fr_lang and key == self.fr_lang:
+                    return samples["fr"]
+                return samples["en"]
+
+            top_key = cfg.get("top_lang", "none")
+            bot_key = cfg.get("bot_lang", "none")
+            lines = []
+            s1 = _sample_for(top_key)
+            s2 = _sample_for(bot_key)
+            if s1:
+                lines.append(self.style_line(s1, "top", u'"', u'"'))
+            if s2 and bot_key != top_key:
+                lines.append(self.style_line(s2, "bot", u'"', u'"'))
+            return u"\n".join(lines) if lines else u"(All Subtitles Hidden)"
+
+        def hook(self, obj, name):
+            if not hasattr(obj, name):
+                return lambda f: f
+            orig = getattr(obj, name)
+            self.hooked.append((obj, name, orig))
+
+            def decorator(func):
+                def wrapper(*args, **kwargs):
+                    return func(orig, *args, **kwargs)
+                setattr(obj, name, wrapper)
+                return wrapper
+            return decorator
+
+        def unhook(self):
+            while self.hooked:
+                obj, name, orig = self.hooked.pop()
+                setattr(obj, name, orig)
+
+    _UB = UniversalBilingualOSD()
+    _UB_UI_FONT = None
+
+# Resolution-normalized styles isolated from per-game global style overrides
+style _ub_panel_text is default:
+    line_spacing 2
+    outlines []
+    drop_shadow None
+
+style _ub_panel_button is default:
+    padding (0, 0)
+    margin (0, 0)
+
+style _ub_panel_frame is default:
+    padding (0, 0)
+    margin (0, 0)
+
+screen _ub_hotkey_listener():
+    zorder 990
+    if _UB.has_any_translation:
+        key "K_HOME" action [SetField(_UB, "open_dropdown", None), ToggleScreen("_ub_osd_panel")]
+
+# Resolution-Adaptive Fixed Overlay Dropdowns (Normalized against 1080p)
+screen _ub_osd_panel():
+    zorder 1000
+    modal True
+
+    key "K_HOME" action Function(_UB.close_panel)
+    key "K_ESCAPE" action Function(_UB.close_panel)
+
+    python:
+        _ub_cur = _UB.get_active_cfg()
+        _ub_preview_str = _UB.get_preview_text()
+        _ub_top_lang_str = _UB.get_lang_display(_ub_cur["top_lang"])
+        _ub_bot_lang_str = _UB.get_lang_display(_ub_cur["bot_lang"])
+        _ub_top_font_str = _ub_cur["top_font"]
+        _ub_bot_font_str = _ub_cur["bot_font"]
+        _ub_top_sz_str = u"{:+d}".format(int(_ub_cur["top_size"]))
+        _ub_bot_sz_str = u"{:+d}".format(int(_ub_cur["bot_size"]))
+
+        _s = _ub_px
+
+        _w_panel = _s(680)
+        _pad_x = _s(24)
+        _pad_y = _s(20)
+        _sp_main = _s(16)
+        _h_preview = _s(90)
+        _pad_card_x = _s(14)
+        _pad_card_y = _s(12)
+        _sp_card = _s(10)
+        _sp_row = _s(12)
+        _sp_row2 = _s(14)
+        _w_lbl_lang = _s(82)
+        _w_lbl_font = _s(46)
+        _w_btn_lang = _s(205)
+        _w_btn_font = _s(195)
+        _h_btn = _s(34)
+        _h_dd_item = _s(32)
+        _h_dd_max = _s(192)
+        _sz_title = _s(20)
+        _sz_preview = _s(22)
+        _sz_card_title = _s(16)
+        _sz_lbl = _s(16)
+        _sz_btn = _s(15)
+        _sz_arrow = _s(14)
+
+        # Exact relative positions inside the centered frame's fit_first fixed container
+        _dd_x_lang = _pad_card_x + _w_lbl_lang + _sp_row - _s(3)
+        _dd_x_font = _pad_card_x + _w_lbl_lang + _sp_row - _s(10) + _w_btn_lang + _sp_row + _w_lbl_font + _sp_row
+        _dd_y_top = _s(28) + _sp_main + _h_preview + _sp_main + _pad_card_y + _s(22) + _sp_card + _h_btn
+        _dd_y_bot = _dd_y_top + _sp_card + _h_btn + _pad_card_y + _sp_main + _pad_card_y + _s(22) + _sp_card + _h_btn
+
+    # Fullscreen backdrop dismiss
+    button:
+        style "_ub_panel_button"
+        xfill True
+        yfill True
+        background "#00000080"
+        action Function(_UB.close_panel)
+
+    # Centered Main Window (Auto-height & 100% centered on any resolution)
+    frame:
+        style "_ub_panel_frame"
+        xalign 0.5
+        yalign 0.5
+        xsize _w_panel
+        padding (_pad_x, _pad_y)
+        background "#181A1F"
+
+        fixed:
+            fit_first True
+
+            vbox:
+                spacing _sp_main
+
+                # Header
+                hbox:
+                    xfill True
+                    ysize _s(28)
+                    text u"Bilingual Subtitle Settings (Press Home to Toggle)":
+                        style "_ub_panel_text"
+                        size _sz_title
+                        bold True
+                        color "#FFFFFF"
+                        yalign 0.5
+                        if _UB_UI_FONT:
+                            font _UB_UI_FONT
+
+                # Live Preview Box
+                frame:
+                    style "_ub_panel_frame"
+                    xfill True
+                    ysize _h_preview
+                    padding (_pad_card_x, _pad_card_y)
+                    background "#101216"
+                    text "[_ub_preview_str]":
+                        style "_ub_panel_text"
+                        size _sz_preview
+                        color "#F0F0F0"
+                        if _UB_UI_FONT:
+                            font _UB_UI_FONT
+
+                # Top Line Controls
+                frame:
+                    style "_ub_panel_frame"
+                    xfill True
+                    padding (_pad_card_x, _pad_card_y)
+                    background "#22252C"
+                    vbox:
+                        spacing _sp_card
+                        text u"Top Line (Primary)":
+                            style "_ub_panel_text"
+                            ysize _s(22)
+                            size _sz_card_title
+                            bold True
+                            color "#66B2FF"
+                            if _UB_UI_FONT:
+                                font _UB_UI_FONT
+
+                        hbox:
+                            spacing _sp_row
+                            text u"Language:":
+                                style "_ub_panel_text"
+                                xsize _w_lbl_lang
+                                yalign 0.5
+                                size _sz_lbl
+                                color "#CCCCCC"
+                                if _UB_UI_FONT:
+                                    font _UB_UI_FONT
+
+                            button:
+                                style "_ub_panel_button"
+                                xsize _w_btn_lang
+                                ysize _h_btn
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                action Function(_UB.toggle_dropdown, "top_lang")
+                                hbox:
+                                    xfill True
+                                    yalign 0.5
+                                    text "[_ub_top_lang_str]":
+                                        style "_ub_panel_text"
+                                        size _sz_btn
+                                        color "#FFFFFF"
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+                                    text u"v":
+                                        style "_ub_panel_text"
+                                        size _sz_arrow
+                                        bold True
+                                        color "#CCCCCC"
+                                        xalign 1.0
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+
+                            text u"Font:":
+                                style "_ub_panel_text"
+                                xsize _w_lbl_font
+                                yalign 0.5
+                                size _sz_lbl
+                                color "#CCCCCC"
+                                if _UB_UI_FONT:
+                                    font _UB_UI_FONT
+
+                            button:
+                                style "_ub_panel_button"
+                                xsize _w_btn_font
+                                ysize _h_btn
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                action Function(_UB.toggle_dropdown, "top_font")
+                                hbox:
+                                    xfill True
+                                    yalign 0.5
+                                    text "[_ub_top_font_str]":
+                                        style "_ub_panel_text"
+                                        size _sz_btn
+                                        color "#FFFFFF"
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+                                    text u"v":
+                                        style "_ub_panel_text"
+                                        size _sz_arrow
+                                        bold True
+                                        color "#CCCCCC"
+                                        xalign 1.0
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+
+                        hbox:
+                            ysize _h_btn
+                            spacing _sp_row2
+                            text u"Size Offset:":
+                                style "_ub_panel_text"
+                                yalign 0.5
+                                size _sz_lbl
+                                color "#CCCCCC"
+                                if _UB_UI_FONT:
+                                    font _UB_UI_FONT
+                            textbutton u" - ":
+                                style "_ub_panel_button"
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_color "#FFFFFF"
+                                action Function(_UB.step_size, "top", -1)
+                            text "[_ub_top_sz_str]":
+                                style "_ub_panel_text"
+                                yalign 0.5
+                                xminimum _s(44)
+                                size _sz_lbl
+                                color "#FFFFFF"
+                            textbutton u" + ":
+                                style "_ub_panel_button"
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_color "#FFFFFF"
+                                action Function(_UB.step_size, "top", 1)
+
+                            textbutton u"Bold":
+                                style "_ub_panel_button"
+                                padding (_s(14), _s(4))
+                                background ("#2B5B84" if _ub_cur["top_bold"] else "#323640")
+                                hover_background "#3B75A8"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_bold True
+                                text_color "#FFFFFF"
+                                if _UB_UI_FONT:
+                                    text_font _UB_UI_FONT
+                                action Function(_UB.toggle_flag, "top", "bold")
+
+                            textbutton u"Italic":
+                                style "_ub_panel_button"
+                                padding (_s(14), _s(4))
+                                background ("#2B5B84" if _ub_cur["top_italic"] else "#323640")
+                                hover_background "#3B75A8"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_italic True
+                                text_color "#FFFFFF"
+                                if _UB_UI_FONT:
+                                    text_font _UB_UI_FONT
+                                action Function(_UB.toggle_flag, "top", "italic")
+
+                # Bottom Line Controls
+                frame:
+                    style "_ub_panel_frame"
+                    xfill True
+                    padding (_pad_card_x, _pad_card_y)
+                    background "#22252C"
+                    vbox:
+                        spacing _sp_card
+                        text u"Bottom Line (Secondary)":
+                            style "_ub_panel_text"
+                            ysize _s(22)
+                            size _sz_card_title
+                            bold True
+                            color "#FFCC66"
+                            if _UB_UI_FONT:
+                                font _UB_UI_FONT
+
+                        hbox:
+                            spacing _sp_row
+                            text u"Language:":
+                                style "_ub_panel_text"
+                                xsize _w_lbl_lang
+                                yalign 0.5
+                                size _sz_lbl
+                                color "#CCCCCC"
+                                if _UB_UI_FONT:
+                                    font _UB_UI_FONT
+
+                            button:
+                                style "_ub_panel_button"
+                                xsize _w_btn_lang
+                                ysize _h_btn
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                action Function(_UB.toggle_dropdown, "bot_lang")
+                                hbox:
+                                    xfill True
+                                    yalign 0.5
+                                    text "[_ub_bot_lang_str]":
+                                        style "_ub_panel_text"
+                                        size _sz_btn
+                                        color "#FFFFFF"
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+                                    text u"v":
+                                        style "_ub_panel_text"
+                                        size _sz_arrow
+                                        bold True
+                                        color "#CCCCCC"
+                                        xalign 1.0
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+
+                            text u"Font:":
+                                style "_ub_panel_text"
+                                xsize _w_lbl_font
+                                yalign 0.5
+                                size _sz_lbl
+                                color "#CCCCCC"
+                                if _UB_UI_FONT:
+                                    font _UB_UI_FONT
+
+                            button:
+                                style "_ub_panel_button"
+                                xsize _w_btn_font
+                                ysize _h_btn
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                action Function(_UB.toggle_dropdown, "bot_font")
+                                hbox:
+                                    xfill True
+                                    yalign 0.5
+                                    text "[_ub_bot_font_str]":
+                                        style "_ub_panel_text"
+                                        size _sz_btn
+                                        color "#FFFFFF"
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+                                    text u"v":
+                                        style "_ub_panel_text"
+                                        size _sz_arrow
+                                        bold True
+                                        color "#CCCCCC"
+                                        xalign 1.0
+                                        yalign 0.5
+                                        if _UB_UI_FONT:
+                                            font _UB_UI_FONT
+
+                        hbox:
+                            ysize _h_btn
+                            spacing _sp_row2
+                            text u"Size Offset:":
+                                style "_ub_panel_text"
+                                yalign 0.5
+                                size _sz_lbl
+                                color "#CCCCCC"
+                                if _UB_UI_FONT:
+                                    font _UB_UI_FONT
+                            textbutton u" - ":
+                                style "_ub_panel_button"
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_color "#FFFFFF"
+                                action Function(_UB.step_size, "bot", -1)
+                            text "[_ub_bot_sz_str]":
+                                style "_ub_panel_text"
+                                yalign 0.5
+                                xminimum _s(44)
+                                size _sz_lbl
+                                color "#FFFFFF"
+                            textbutton u" + ":
+                                style "_ub_panel_button"
+                                padding (_s(10), _s(4))
+                                background "#323640"
+                                hover_background "#424854"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_color "#FFFFFF"
+                                action Function(_UB.step_size, "bot", 1)
+
+                            textbutton u"Bold":
+                                style "_ub_panel_button"
+                                padding (_s(14), _s(4))
+                                background ("#7A5821" if _ub_cur["bot_bold"] else "#323640")
+                                hover_background "#9C712B"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_bold True
+                                text_color "#FFFFFF"
+                                if _UB_UI_FONT:
+                                    text_font _UB_UI_FONT
+                                action Function(_UB.toggle_flag, "bot", "bold")
+
+                            textbutton u"Italic":
+                                style "_ub_panel_button"
+                                padding (_s(14), _s(4))
+                                background ("#7A5821" if _ub_cur["bot_italic"] else "#323640")
+                                hover_background "#9C712B"
+                                text_style "_ub_panel_text"
+                                text_size _sz_lbl
+                                text_italic True
+                                text_color "#FFFFFF"
+                                if _UB_UI_FONT:
+                                    text_font _UB_UI_FONT
+                                action Function(_UB.toggle_flag, "bot", "italic")
+
+                # Footer: Reset Default on Left, Apply (Close) on Right
+                hbox:
+                    xfill True
+                    textbutton u"Reset Default":
+                        style "_ub_panel_button"
+                        xalign 0.0
+                        padding (_s(14), _s(6))
+                        background "#323640"
+                        hover_background "#424854"
+                        text_style "_ub_panel_text"
+                        text_size _sz_btn
+                        text_color "#FFFFFF"
+                        if _UB_UI_FONT:
+                            text_font _UB_UI_FONT
+                        action Function(_UB.reset_cfg)
+
+                    textbutton u"Apply":
+                        style "_ub_panel_button"
+                        xalign 1.0
+                        padding (_s(22), _s(6))
+                        background "#0078D7"
+                        hover_background "#198CE6"
+                        text_style "_ub_panel_text"
+                        text_size _sz_btn
+                        text_bold True
+                        text_color "#FFFFFF"
+                        if _UB_UI_FONT:
+                            text_font _UB_UI_FONT
+                        action Function(_UB.apply_and_close)
+
+            # Topmost Dropdown Overlays (Rendered after vbox inside fit_first fixed)
+            if _UB.open_dropdown == "top_lang":
+                frame:
+                    style "_ub_panel_frame"
+                    xpos _dd_x_lang
+                    ypos _dd_y_top
+                    xsize _w_btn_lang
+                    padding (1, 1)
+                    background "#6E7681"
+                    frame:
+                        style "_ub_panel_frame"
+                        xfill True
+                        padding (0, 2)
+                        background "#1C1F26"
+                        viewport:
+                            xsize (_w_btn_lang - 2)
+                            ysize min(_h_dd_max, len(_UB.lang_choices) * _h_dd_item)
+                            scrollbars "vertical"
+                            mousewheel True
+                            vscrollbar_xsize max(4, _s(6))
+                            vscrollbar_base_bar "#2A2E38"
+                            vscrollbar_thumb "#6E7681"
+                            vbox:
+                                spacing 0
+                                for l_key in _UB.lang_choices:
+                                    $ _dd_lbl = _UB.get_lang_display(l_key)
+                                    textbutton "[_dd_lbl]":
+                                        style "_ub_panel_button"
+                                        xfill True
+                                        ysize _h_dd_item
+                                        padding (_s(10), _s(4))
+                                        background ("#0078D7" if _ub_cur["top_lang"] == l_key else "#1C1F26")
+                                        hover_background "#2B5B84"
+                                        text_style "_ub_panel_text"
+                                        text_size _sz_btn
+                                        text_color "#FFFFFF"
+                                        if _UB_UI_FONT:
+                                            text_font _UB_UI_FONT
+                                        action Function(_UB.select_lang, "top", l_key)
+
+            elif _UB.open_dropdown == "top_font":
+                frame:
+                    style "_ub_panel_frame"
+                    xpos _dd_x_font
+                    ypos _dd_y_top
+                    xsize _w_btn_font
+                    padding (1, 1)
+                    background "#6E7681"
+                    frame:
+                        style "_ub_panel_frame"
+                        xfill True
+                        padding (0, 2)
+                        background "#1C1F26"
+                        vbox:
+                            spacing 0
+                            for f_label, f_vars in _UB.available_fonts:
+                                textbutton "[f_label]":
+                                    style "_ub_panel_button"
+                                    xfill True
+                                    ysize _h_dd_item
+                                    padding (_s(10), _s(4))
+                                    background ("#0078D7" if _ub_cur["top_font"] == f_label else "#1C1F26")
+                                    hover_background "#2B5B84"
+                                    text_style "_ub_panel_text"
+                                    text_size _sz_btn
+                                    text_color "#FFFFFF"
+                                    if _UB_UI_FONT:
+                                        text_font _UB_UI_FONT
+                                    action Function(_UB.select_font, "top", f_label)
+
+            elif _UB.open_dropdown == "bot_lang":
+                frame:
+                    style "_ub_panel_frame"
+                    xpos _dd_x_lang
+                    ypos _dd_y_bot
+                    xsize _w_btn_lang
+                    padding (1, 1)
+                    background "#6E7681"
+                    frame:
+                        style "_ub_panel_frame"
+                        xfill True
+                        padding (0, 2)
+                        background "#1C1F26"
+                        viewport:
+                            xsize (_w_btn_lang - 2)
+                            ysize min(_h_dd_max, len(_UB.lang_choices) * _h_dd_item)
+                            scrollbars "vertical"
+                            mousewheel True
+                            vscrollbar_xsize max(4, _s(6))
+                            vscrollbar_base_bar "#2A2E38"
+                            vscrollbar_thumb "#6E7681"
+                            vbox:
+                                spacing 0
+                                for l_key in _UB.lang_choices:
+                                    $ _dd_lbl = _UB.get_lang_display(l_key)
+                                    textbutton "[_dd_lbl]":
+                                        style "_ub_panel_button"
+                                        xfill True
+                                        ysize _h_dd_item
+                                        padding (_s(10), _s(4))
+                                        background ("#0078D7" if _ub_cur["bot_lang"] == l_key else "#1C1F26")
+                                        hover_background "#2B5B84"
+                                        text_style "_ub_panel_text"
+                                        text_size _sz_btn
+                                        text_color "#FFFFFF"
+                                        if _UB_UI_FONT:
+                                            text_font _UB_UI_FONT
+                                        action Function(_UB.select_lang, "bot", l_key)
+
+            elif _UB.open_dropdown == "bot_font":
+                frame:
+                    style "_ub_panel_frame"
+                    xpos _dd_x_font
+                    ypos _dd_y_bot
+                    xsize _w_btn_font
+                    padding (1, 1)
+                    background "#6E7681"
+                    frame:
+                        style "_ub_panel_frame"
+                        xfill True
+                        padding (0, 2)
+                        background "#1C1F26"
+                        vbox:
+                            spacing 0
+                            for f_label, f_vars in _UB.available_fonts:
+                                textbutton "[f_label]":
+                                    style "_ub_panel_button"
+                                    xfill True
+                                    ysize _h_dd_item
+                                    padding (_s(10), _s(4))
+                                    background ("#0078D7" if _ub_cur["bot_font"] == f_label else "#1C1F26")
+                                    hover_background "#2B5B84"
+                                    text_style "_ub_panel_text"
+                                    text_size _sz_btn
+                                    text_color "#FFFFFF"
+                                    if _UB_UI_FONT:
+                                        text_font _UB_UI_FONT
+                                    action Function(_UB.select_font, "bot", f_label)
+
+init 1000 python:
+    _UB.init_all()
+
+    if _UB.has_any_translation:
+        _UB_UI_FONT, _ub_tmp1, _ub_tmp2 = _UB.resolve_font_variant(_UB.get_default_font_label(), False, False)
+
+        if "_ub_hotkey_listener" not in config.overlay_screens:
+            config.overlay_screens.append("_ub_hotkey_listener")
+
+        @_UB.hook(renpy.ast.Say, "execute")
+        def _ub_ast_say(orig_exec, self, *args, **kwargs):
+            _UB.current_say_tid = getattr(self, "identifier", None)
+            try:
+                return orig_exec(self, *args, **kwargs)
+            finally:
+                _UB.current_say_tid = None
+
+        @_UB.hook(renpy.exports, "say")
+        def _ub_say(orig_say, who, what, *args, **kwargs):
+            what = _UB.build_text(who, what)
+
+            had_prefix = False
+            had_suffix = False
+            orig_prefix = None
+            orig_suffix = None
+            if who is not None and _UB.has_any_translation:
+                try:
+                    if hasattr(who, "what_prefix"):
+                        had_prefix = True
+                        orig_prefix = who.what_prefix
+                        who.what_prefix = u""
+                    if hasattr(who, "what_suffix"):
+                        had_suffix = True
+                        orig_suffix = who.what_suffix
+                        who.what_suffix = u""
+                except Exception:
+                    had_prefix = False
+                    had_suffix = False
+
+            try:
+                return orig_say(who, what, *args, **kwargs)
+            finally:
+                if had_prefix:
+                    try:
+                        who.what_prefix = orig_prefix
+                    except Exception:
+                        pass
+                if had_suffix:
+                    try:
+                        who.what_suffix = orig_suffix
+                    except Exception:
+                        pass
+
+    @_UB.hook(renpy.exports, "utter_restart")
+    def _ub_restart(orig_restart, *args, **kwargs):
+        _UB.unhook()
+        return orig_restart(*args, **kwargs)
+
+    @_UB.hook(renpy.exports, "load")
+    def _ub_safe_load(orig_load, filename, *args, **kwargs):
+        try:
+            return orig_load(filename, *args, **kwargs)
+        except Exception as e:
+            err_msg = _ub_to_text(e)
+            if u"stop rolling back" in err_msg:
+                _UB.log(u"[Save Rescue] Incompatible legacy save blocked cleanly: {}".format(filename))
+                renpy.full_restart()
+                return None
+            raise
