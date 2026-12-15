@@ -1,4 +1,4 @@
-# Ren'Py Bilingual OSD
+# Ren'Py Bilingual_OSD
 
 ## 1. Overview
 A plug-and-play bilingual subtitle mod for **Ren'Py 7.x and 8.x** games. Displays two customizable language lines simultaneously without modifying original game scripts. Supports any language combination installed in the game.
