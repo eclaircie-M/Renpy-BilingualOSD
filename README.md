@@ -44,3 +44,5 @@ A plug-and-play bilingual subtitle mod for **Ren'Py 7.x and 8.x** games. Display
   3. `DB [<lang>]: dialogue=0` — Translation pack covers UI only, not dialogue.
 * **Legacy Save Protection**:
   * Incompatible saves from older game builds will not crash; the game safely returns to the main menu.
+
+Built with assistance from Google Gemini.
