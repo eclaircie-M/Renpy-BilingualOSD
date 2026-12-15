@@ -1,5 +1,5 @@
 # ┌──────┬───────────────────────────────────────────────────────────────────────────────┬────────────┐
-# │ MOD  │ Bilingual OSD v8.6 (Unified Resolution Scaling & Save Compatibility Edition)  │ 2026-12-15 │
+# │ MOD  │ Bilingual OSD v1.0.0 (Unified Resolution Scaling & Save Compatibility Edition)  │ 2026-12-15 │
 # └──────┴───────────────────────────────────────────────────────────────────────────────┴────────────┘
 
 init 999 python:
