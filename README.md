@@ -2,10 +2,13 @@
 
 A plug-and-play bilingual subtitle mod for **Ren'Py 7.x and 8.x** games. It displays two customizable language lines at once without modifying any original game scripts, and supports any language combination installed in the game.
 
+**Current version: v1.0.2** — Zero Save Pollution & Overwrite Save Stability edition.
+
 ## 1. Features
 
 * **Zero installation friction** — a single `Bilingual_OSD.rpy` file; drop it into the game folder and launch. No config editing, no dependencies.
 * **No script modifications** — works by hooking Ren'Py's built-in dialogue flow at runtime; the original game files are untouched.
+* **Zero save pollution & safe uninstall** — the mod keeps all runtime state out of the game store (controller lives on `renpy._ub_osd`, built on the native Python `object` base), so saves never contain mod internals. You can delete `Bilingual_OSD.rpy` at any time and every existing save still loads cleanly; overwriting an existing save with the mod active is fully stable too.
 * **Automatic language & translation detection** — scans the game's installed languages (`game/tl/` and the in-game translator) and builds a translation database from both compiled (`.rpyc`) and source (`.rpy`) translation files.
 * **Zero-copy system fonts** — loads fonts directly from your OS (Windows & macOS); nothing is copied into the game.
 * **Resolution-adaptive panel** — the settings overlay scales itself against a 1080p reference canvas and stays usable on wide and ultrawide screens.
