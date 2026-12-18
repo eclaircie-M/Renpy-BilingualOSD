@@ -1,5 +1,5 @@
 # ┌──────┬────────────────────────────────────────────────────────────────────────────────┬────────────┐
-# │ MOD  │ Bilingual OSD v1.0.1 (Unified Resolution Scaling & Save Compatibility Edition) │ 2026-12-18 │
+# │ MOD  │ Bilingual OSD v1.0.2 (Zero Save Pollution & Native Object Base Edition)        │ 2026-12-18 │
 # └──────┴────────────────────────────────────────────────────────────────────────────────┴────────────┘
 
 init 999 python:
@@ -9,7 +9,21 @@ init 999 python:
     import re as _ub_re
     import pickle as _ub_pickle
 
-    _UB_VERSION = u"1.0.1"
+    # Grab the genuine native object base class. Inside an `init python` block
+    # Ren'Py replaces the builtin `object` with renpy.revertable.RevertableObject,
+    # so a plain `class X(object)` would silently become a RevertableObject: every
+    # attribute write would be recorded by renpy.game.log (copying __dict__, which
+    # holds the monkey-patch references in self.hooked) and bypass __getstate__
+    # entirely, re-introducing the save PicklingError. Fetching the real object
+    # via builtins keeps the controller a plain Python object. Py2-compatible:
+    # builtins only exists on Py3, __builtin__ on Py2.
+    try:
+        import builtins as _ub_builtins
+    except ImportError:
+        import __builtin__ as _ub_builtins
+    _ub_raw_object = _ub_builtins.object
+
+    _UB_VERSION = u"1.0.2"
 
     _UB_IS_PY2 = getattr(renpy, "PY2", _ub_sys.version_info[0] < 3)
     _ub_text_type = unicode if _UB_IS_PY2 else str
@@ -132,7 +146,7 @@ init 999 python:
     def _ub_px(v):
         return max(1, int(round(v * _ub_ui_scale())))
 
-    class UniversalBilingualOSD(object):
+    class UniversalBilingualOSD(_ub_raw_object):
         """Core controller of the bilingual OSD.
 
         Handles language detection, translation database loading (rpyc + rpy +
