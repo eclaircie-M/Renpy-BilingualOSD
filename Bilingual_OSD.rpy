@@ -892,7 +892,17 @@ init 999 python:
                 obj, name, orig = self.hooked.pop()
                 setattr(obj, name, orig)
 
-    _UB = UniversalBilingualOSD()
+    # Zero-save-pollution bootstrap: the controller class and its singleton must
+    # never live in the game store, or Ren'Py's save/rollback snapshots would try
+    # to pickle patch objects and fail to unpickle them once the MOD is removed.
+    # Instantiate in this local scope, park the instance on the engine namespace
+    # (renpy._ub_osd) and drop both local names so nothing patch-related survives
+    # in the store. All later references go through renpy._ub_osd.
+    _ub_boot_instance = UniversalBilingualOSD()
+    renpy._ub_osd = _ub_boot_instance
+    del UniversalBilingualOSD
+    del _ub_boot_instance
+
     _UB_UI_FONT = None
 
 # Resolution-normalized styles isolated from per-game global style overrides
@@ -914,22 +924,22 @@ style _ub_panel_frame is default:
 # ----------------------------------------------------------------------
 screen _ub_hotkey_listener():
     zorder 990
-    if _UB.has_any_translation:
-        key "K_HOME" action [SetField(_UB, "open_dropdown", None), ToggleScreen("_ub_osd_panel")]
+    if renpy._ub_osd.has_any_translation:
+        key "K_HOME" action [SetField(renpy._ub_osd, "open_dropdown", None), ToggleScreen("_ub_osd_panel")]
 
 # Resolution-Adaptive Fixed Overlay Dropdowns (Normalized against 1080p)
 screen _ub_osd_panel():
     zorder 1000
     modal True
 
-    key "K_HOME" action Function(_UB.close_panel)
-    key "K_ESCAPE" action Function(_UB.close_panel)
+    key "K_HOME" action Function(renpy._ub_osd.close_panel)
+    key "K_ESCAPE" action Function(renpy._ub_osd.close_panel)
 
     python:
-        _ub_cur = _UB.get_active_cfg()
-        _ub_preview_str = _UB.get_preview_text()
-        _ub_top_lang_str = _UB.get_lang_display(_ub_cur["top_lang"])
-        _ub_bot_lang_str = _UB.get_lang_display(_ub_cur["bot_lang"])
+        _ub_cur = renpy._ub_osd.get_active_cfg()
+        _ub_preview_str = renpy._ub_osd.get_preview_text()
+        _ub_top_lang_str = renpy._ub_osd.get_lang_display(_ub_cur["top_lang"])
+        _ub_bot_lang_str = renpy._ub_osd.get_lang_display(_ub_cur["bot_lang"])
         _ub_top_font_str = _ub_cur["top_font"]
         _ub_bot_font_str = _ub_cur["bot_font"]
         _ub_top_sz_str = u"{:+d}".format(int(_ub_cur["top_size"]))
@@ -974,7 +984,7 @@ screen _ub_osd_panel():
         xfill True
         yfill True
         background "#00000080"
-        action Function(_UB.close_panel)
+        action Function(renpy._ub_osd.close_panel)
 
     # Centered Main Window (Auto-height & 100% centered on any resolution)
     frame:
@@ -1053,7 +1063,7 @@ screen _ub_osd_panel():
                                 padding (_s(10), _s(4))
                                 background "#323640"
                                 hover_background "#424854"
-                                action Function(_UB.toggle_dropdown, "top_lang")
+                                action Function(renpy._ub_osd.toggle_dropdown, "top_lang")
                                 hbox:
                                     xfill True
                                     yalign 0.5
@@ -1090,7 +1100,7 @@ screen _ub_osd_panel():
                                 padding (_s(10), _s(4))
                                 background "#323640"
                                 hover_background "#424854"
-                                action Function(_UB.toggle_dropdown, "top_font")
+                                action Function(renpy._ub_osd.toggle_dropdown, "top_font")
                                 hbox:
                                     xfill True
                                     yalign 0.5
@@ -1129,7 +1139,7 @@ screen _ub_osd_panel():
                                 text_style "_ub_panel_text"
                                 text_size _sz_lbl
                                 text_color "#FFFFFF"
-                                action Function(_UB.step_size, "top", -1)
+                                action Function(renpy._ub_osd.step_size, "top", -1)
                             text "[_ub_top_sz_str]":
                                 style "_ub_panel_text"
                                 yalign 0.5
@@ -1144,7 +1154,7 @@ screen _ub_osd_panel():
                                 text_style "_ub_panel_text"
                                 text_size _sz_lbl
                                 text_color "#FFFFFF"
-                                action Function(_UB.step_size, "top", 1)
+                                action Function(renpy._ub_osd.step_size, "top", 1)
 
                             textbutton u"Bold":
                                 style "_ub_panel_button"
@@ -1157,7 +1167,7 @@ screen _ub_osd_panel():
                                 text_color "#FFFFFF"
                                 if _UB_UI_FONT:
                                     text_font _UB_UI_FONT
-                                action Function(_UB.toggle_flag, "top", "bold")
+                                action Function(renpy._ub_osd.toggle_flag, "top", "bold")
 
                             textbutton u"Italic":
                                 style "_ub_panel_button"
@@ -1170,7 +1180,7 @@ screen _ub_osd_panel():
                                 text_color "#FFFFFF"
                                 if _UB_UI_FONT:
                                     text_font _UB_UI_FONT
-                                action Function(_UB.toggle_flag, "top", "italic")
+                                action Function(renpy._ub_osd.toggle_flag, "top", "italic")
 
                 # Bottom Line Controls
                 frame:
@@ -1207,7 +1217,7 @@ screen _ub_osd_panel():
                                 padding (_s(10), _s(4))
                                 background "#323640"
                                 hover_background "#424854"
-                                action Function(_UB.toggle_dropdown, "bot_lang")
+                                action Function(renpy._ub_osd.toggle_dropdown, "bot_lang")
                                 hbox:
                                     xfill True
                                     yalign 0.5
@@ -1244,7 +1254,7 @@ screen _ub_osd_panel():
                                 padding (_s(10), _s(4))
                                 background "#323640"
                                 hover_background "#424854"
-                                action Function(_UB.toggle_dropdown, "bot_font")
+                                action Function(renpy._ub_osd.toggle_dropdown, "bot_font")
                                 hbox:
                                     xfill True
                                     yalign 0.5
@@ -1283,7 +1293,7 @@ screen _ub_osd_panel():
                                 text_style "_ub_panel_text"
                                 text_size _sz_lbl
                                 text_color "#FFFFFF"
-                                action Function(_UB.step_size, "bot", -1)
+                                action Function(renpy._ub_osd.step_size, "bot", -1)
                             text "[_ub_bot_sz_str]":
                                 style "_ub_panel_text"
                                 yalign 0.5
@@ -1298,7 +1308,7 @@ screen _ub_osd_panel():
                                 text_style "_ub_panel_text"
                                 text_size _sz_lbl
                                 text_color "#FFFFFF"
-                                action Function(_UB.step_size, "bot", 1)
+                                action Function(renpy._ub_osd.step_size, "bot", 1)
 
                             textbutton u"Bold":
                                 style "_ub_panel_button"
@@ -1311,7 +1321,7 @@ screen _ub_osd_panel():
                                 text_color "#FFFFFF"
                                 if _UB_UI_FONT:
                                     text_font _UB_UI_FONT
-                                action Function(_UB.toggle_flag, "bot", "bold")
+                                action Function(renpy._ub_osd.toggle_flag, "bot", "bold")
 
                             textbutton u"Italic":
                                 style "_ub_panel_button"
@@ -1324,7 +1334,7 @@ screen _ub_osd_panel():
                                 text_color "#FFFFFF"
                                 if _UB_UI_FONT:
                                     text_font _UB_UI_FONT
-                                action Function(_UB.toggle_flag, "bot", "italic")
+                                action Function(renpy._ub_osd.toggle_flag, "bot", "italic")
 
                 # Footer: Reset Default on Left, Apply (Close) on Right
                 hbox:
@@ -1340,7 +1350,7 @@ screen _ub_osd_panel():
                         text_color "#FFFFFF"
                         if _UB_UI_FONT:
                             text_font _UB_UI_FONT
-                        action Function(_UB.reset_cfg)
+                        action Function(renpy._ub_osd.reset_cfg)
 
                     textbutton u"Apply":
                         style "_ub_panel_button"
@@ -1354,10 +1364,10 @@ screen _ub_osd_panel():
                         text_color "#FFFFFF"
                         if _UB_UI_FONT:
                             text_font _UB_UI_FONT
-                        action Function(_UB.apply_and_close)
+                        action Function(renpy._ub_osd.apply_and_close)
 
             # Topmost Dropdown Overlays (Rendered after vbox inside fit_first fixed)
-            if _UB.open_dropdown == "top_lang":
+            if renpy._ub_osd.open_dropdown == "top_lang":
                 frame:
                     style "_ub_panel_frame"
                     xpos _dd_x_lang
@@ -1372,7 +1382,7 @@ screen _ub_osd_panel():
                         background "#1C1F26"
                         viewport:
                             xsize (_w_btn_lang - 2)
-                            ysize min(_h_dd_max, len(_UB.lang_choices) * _h_dd_item)
+                            ysize min(_h_dd_max, len(renpy._ub_osd.lang_choices) * _h_dd_item)
                             scrollbars "vertical"
                             mousewheel True
                             vscrollbar_xsize max(4, _s(6))
@@ -1380,8 +1390,8 @@ screen _ub_osd_panel():
                             vscrollbar_thumb "#6E7681"
                             vbox:
                                 spacing 0
-                                for l_key in _UB.lang_choices:
-                                    $ _dd_lbl = _UB.get_lang_display(l_key)
+                                for l_key in renpy._ub_osd.lang_choices:
+                                    $ _dd_lbl = renpy._ub_osd.get_lang_display(l_key)
                                     textbutton "[_dd_lbl]":
                                         style "_ub_panel_button"
                                         xfill True
@@ -1394,9 +1404,9 @@ screen _ub_osd_panel():
                                         text_color "#FFFFFF"
                                         if _UB_UI_FONT:
                                             text_font _UB_UI_FONT
-                                        action Function(_UB.select_lang, "top", l_key)
+                                        action Function(renpy._ub_osd.select_lang, "top", l_key)
 
-            elif _UB.open_dropdown == "top_font":
+            elif renpy._ub_osd.open_dropdown == "top_font":
                 frame:
                     style "_ub_panel_frame"
                     xpos _dd_x_font
@@ -1411,7 +1421,7 @@ screen _ub_osd_panel():
                         background "#1C1F26"
                         vbox:
                             spacing 0
-                            for f_label, _ub_f_vars in _UB.available_fonts:
+                            for f_label, _ub_f_vars in renpy._ub_osd.available_fonts:
                                 textbutton "[f_label]":
                                     style "_ub_panel_button"
                                     xfill True
@@ -1424,9 +1434,9 @@ screen _ub_osd_panel():
                                     text_color "#FFFFFF"
                                     if _UB_UI_FONT:
                                         text_font _UB_UI_FONT
-                                    action Function(_UB.select_font, "top", f_label)
+                                    action Function(renpy._ub_osd.select_font, "top", f_label)
 
-            elif _UB.open_dropdown == "bot_lang":
+            elif renpy._ub_osd.open_dropdown == "bot_lang":
                 frame:
                     style "_ub_panel_frame"
                     xpos _dd_x_lang
@@ -1441,7 +1451,7 @@ screen _ub_osd_panel():
                         background "#1C1F26"
                         viewport:
                             xsize (_w_btn_lang - 2)
-                            ysize min(_h_dd_max, len(_UB.lang_choices) * _h_dd_item)
+                            ysize min(_h_dd_max, len(renpy._ub_osd.lang_choices) * _h_dd_item)
                             scrollbars "vertical"
                             mousewheel True
                             vscrollbar_xsize max(4, _s(6))
@@ -1449,8 +1459,8 @@ screen _ub_osd_panel():
                             vscrollbar_thumb "#6E7681"
                             vbox:
                                 spacing 0
-                                for l_key in _UB.lang_choices:
-                                    $ _dd_lbl = _UB.get_lang_display(l_key)
+                                for l_key in renpy._ub_osd.lang_choices:
+                                    $ _dd_lbl = renpy._ub_osd.get_lang_display(l_key)
                                     textbutton "[_dd_lbl]":
                                         style "_ub_panel_button"
                                         xfill True
@@ -1463,9 +1473,9 @@ screen _ub_osd_panel():
                                         text_color "#FFFFFF"
                                         if _UB_UI_FONT:
                                             text_font _UB_UI_FONT
-                                        action Function(_UB.select_lang, "bot", l_key)
+                                        action Function(renpy._ub_osd.select_lang, "bot", l_key)
 
-            elif _UB.open_dropdown == "bot_font":
+            elif renpy._ub_osd.open_dropdown == "bot_font":
                 frame:
                     style "_ub_panel_frame"
                     xpos _dd_x_font
@@ -1480,7 +1490,7 @@ screen _ub_osd_panel():
                         background "#1C1F26"
                         vbox:
                             spacing 0
-                            for f_label, _ub_f_vars in _UB.available_fonts:
+                            for f_label, _ub_f_vars in renpy._ub_osd.available_fonts:
                                 textbutton "[f_label]":
                                     style "_ub_panel_button"
                                     xfill True
@@ -1493,37 +1503,37 @@ screen _ub_osd_panel():
                                     text_color "#FFFFFF"
                                     if _UB_UI_FONT:
                                         text_font _UB_UI_FONT
-                                    action Function(_UB.select_font, "bot", f_label)
+                                    action Function(renpy._ub_osd.select_font, "bot", f_label)
 
 # ======================================================================
 # Hook injection: activate the MOD once translation scanning is done.
 # ======================================================================
 init 1000 python:
-    _UB.init_all()
+    renpy._ub_osd.init_all()
 
-    if _UB.has_any_translation:
-        _UB_UI_FONT, _ub_unused1, _ub_unused2 = _UB.resolve_font_variant(_UB.get_default_font_label(), False, False)
+    if renpy._ub_osd.has_any_translation:
+        _UB_UI_FONT, _ub_unused1, _ub_unused2 = renpy._ub_osd.resolve_font_variant(renpy._ub_osd.get_default_font_label(), False, False)
 
         if "_ub_hotkey_listener" not in config.overlay_screens:
             config.overlay_screens.append("_ub_hotkey_listener")
 
-        @_UB.hook(renpy.ast.Say, "execute")
+        @renpy._ub_osd.hook(renpy.ast.Say, "execute")
         def _ub_ast_say(orig_exec, self, *args, **kwargs):
-            _UB.current_say_tid = getattr(self, "identifier", None)
+            renpy._ub_osd.current_say_tid = getattr(self, "identifier", None)
             try:
                 return orig_exec(self, *args, **kwargs)
             finally:
-                _UB.current_say_tid = None
+                renpy._ub_osd.current_say_tid = None
 
-        @_UB.hook(renpy.exports, "say")
+        @renpy._ub_osd.hook(renpy.exports, "say")
         def _ub_say(orig_say, who, what, *args, **kwargs):
-            what = _UB.build_text(who, what)
+            what = renpy._ub_osd.build_text(who, what)
 
             had_prefix = False
             had_suffix = False
             orig_prefix = None
             orig_suffix = None
-            if who is not None and _UB.has_any_translation:
+            if who is not None and renpy._ub_osd.has_any_translation:
                 try:
                     if hasattr(who, "what_prefix"):
                         had_prefix = True
@@ -1551,19 +1561,19 @@ init 1000 python:
                     except Exception:
                         pass
 
-    @_UB.hook(renpy.exports, "utter_restart")
+    @renpy._ub_osd.hook(renpy.exports, "utter_restart")
     def _ub_restart(orig_restart, *args, **kwargs):
-        _UB.unhook()
+        renpy._ub_osd.unhook()
         return orig_restart(*args, **kwargs)
 
-    @_UB.hook(renpy.exports, "load")
+    @renpy._ub_osd.hook(renpy.exports, "load")
     def _ub_safe_load(orig_load, filename, *args, **kwargs):
         try:
             return orig_load(filename, *args, **kwargs)
         except Exception as e:
             err_msg = _ub_to_text(e)
             if u"stop rolling back" in err_msg:
-                _UB.log(u"[Save Rescue] Incompatible legacy save blocked cleanly: {}".format(filename))
+                renpy._ub_osd.log(u"[Save Rescue] Incompatible legacy save blocked cleanly: {}".format(filename))
                 renpy.full_restart()
                 return None
             raise
