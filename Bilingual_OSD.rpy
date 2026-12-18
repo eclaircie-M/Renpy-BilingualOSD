@@ -1,6 +1,6 @@
-# ┌──────┬───────────────────────────────────────────────────────────────────────────────┬────────────┐
-# │ MOD  │ Bilingual OSD v1.0.0 (Unified Resolution Scaling & Save Compatibility Edition)  │ 2026-12-15 │
-# └──────┴───────────────────────────────────────────────────────────────────────────────┴────────────┘
+# ┌──────┬────────────────────────────────────────────────────────────────────────────────┬────────────┐
+# │ MOD  │ Bilingual OSD v1.0.1 (Unified Resolution Scaling & Save Compatibility Edition) │ 2026-12-18 │
+# └──────┴────────────────────────────────────────────────────────────────────────────────┴────────────┘
 
 init 999 python:
     import sys as _ub_sys
@@ -8,6 +8,8 @@ init 999 python:
     import io as _ub_io
     import re as _ub_re
     import pickle as _ub_pickle
+
+    _UB_VERSION = u"1.0.1"
 
     _UB_IS_PY2 = getattr(renpy, "PY2", _ub_sys.version_info[0] < 3)
     _ub_text_type = unicode if _UB_IS_PY2 else str
@@ -25,7 +27,10 @@ init 999 python:
     def _ub_unescape_renpy(s):
         return s.replace(u'\\"', u'"').replace(u"\\'", u"'").replace(u"\\n", u"\n").replace(u"\\\\", u"\\")
 
-    # 5 Curated Fonts with dedicated Regular / Bold / Italic / Bold-Italic font files
+    # ------------------------------------------------------------------
+    # Font registry: 5 curated families with Regular / Bold / Italic /
+    # Bold-Italic files, loaded straight from the OS (zero copy).
+    # ------------------------------------------------------------------
     _UB_FONT_FAMILIES = [
         (u"Microsoft YaHei", {
             "regular": [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\msyh.ttf"],
@@ -57,6 +62,10 @@ init 999 python:
         }),
     ]
 
+    # ------------------------------------------------------------------
+    # Language detection & display names. Languages using complex
+    # scripts (Arabic, Hebrew, Thai, ...) are excluded by design.
+    # ------------------------------------------------------------------
     _UB_EXCLUDED_LANGS = (
         "arab", "hebr", "pers", "farsi", "urdu", "hindi", "beng", "thai", "viet", "khm", "myan"
     )
@@ -113,7 +122,9 @@ init 999 python:
     def _ub_ui_scale():
         sh = float(getattr(renpy.config, "screen_height", 1080) or 1080)
         sw = float(getattr(renpy.config, "screen_width", 1920) or 1920)
-        # Normalize against 1080p virtual canvas while capping width on non-16:9 screens
+        # Normalize against the 1080p virtual canvas. On wide (non-16:9) screens
+        # the height scale overestimates the usable size, so width is capped to
+        # 68% of the screen against an 860px design budget, then clamped.
         s_h = sh / 1080.0
         s_w = (sw * 0.68) / 860.0
         return max(0.55, min(2.5, min(s_h, s_w)))
@@ -122,6 +133,15 @@ init 999 python:
         return max(1, int(round(v * _ub_ui_scale())))
 
     class UniversalBilingualOSD(object):
+        """Core controller of the bilingual OSD.
+
+        Handles language detection, translation database loading (rpyc + rpy +
+        translator), text formatting, persistent configuration and the settings
+        panel logic. By design this MOD must stay a single self-contained .rpy
+        file: never split it into multiple files, or installation becomes
+        harder for end users.
+        """
+
         def __init__(self):
             self.log_path = _ub_os.path.join(renpy.config.basedir, "ub_debug.txt")
             self.logs = []
@@ -163,6 +183,34 @@ init 999 python:
                 "bot_italic": False,
             }
 
+        def __getstate__(self):
+            """Keep the controller out of saves/rollback snapshots entirely.
+
+            All user configuration already lives in ``persistent`` and every
+            runtime structure (``self.hooked`` monkey-patch references, the
+            ``dialogue_db`` / ``string_db`` translation tables, log buffers and
+            counters) is rebuilt dynamically at engine startup. Pickling the
+            live instance would drag unpicklable references into the save file
+            -- notably the original bound methods recorded in ``self.hooked``
+            after monkey-patching (e.g. ``renpy.ast.Say.execute``), which makes
+            the save fail with ``PicklingError: ... it's not the same object
+            as renpy.ast.Say.execute``. Returning an empty ``{}`` therefore
+            keeps the object fully stateless with respect to Ren'Py saves.
+            """
+            return {}
+
+        def __setstate__(self, state):
+            """Restore a blank, hook-free state on unpickling.
+
+            Ren'Py calls this with the dict returned by ``__getstate__`` when a
+            save/rollback snapshot is restored. We re-run ``__init__`` so the
+            instance is reset to clean defaults -- no runtime hooks, no cached
+            translation DB -- while user settings are re-synced from
+            ``persistent`` on demand via ``get_active_cfg()``. Any unpicklable
+            payload is ignored defensively.
+            """
+            self.__init__()
+
         def log(self, msg):
             self.logs.append(_ub_to_text(msg))
             try:
@@ -172,7 +220,12 @@ init 999 python:
                 pass
 
         def get_active_cfg(self):
-            """Always sync from persistent so Ren'Py rollback never reverts user changes."""
+            """Always sync from persistent so Ren'Py rollback never reverts user changes.
+
+            NOTE: the persistent key names _ub_game_cfg_v7 / _ub_game_cfg_v8 are
+            frozen legacy identifiers. Never rename them, or existing users'
+            saved settings would be lost on upgrade.
+            """
             saved = getattr(renpy.game.persistent, "_ub_game_cfg_v8", None)
             if not isinstance(saved, dict):
                 saved = getattr(renpy.game.persistent, "_ub_game_cfg_v7", None)
@@ -346,9 +399,7 @@ init 999 python:
             renpy.hide_screen("_ub_osd_panel")
 
         def apply_and_close(self):
-            self.open_dropdown = None
-            self.save_persistent_cfg()
-            renpy.hide_screen("_ub_osd_panel")
+            self.close_panel()
             try:
                 renpy.restart_interaction()
             except Exception:
@@ -398,6 +449,10 @@ init 999 python:
                 return _UB_LANG_NAMES[low]
             return _ub_to_text(key).replace(u"_", u" ").title()
 
+        # ------------------------------------------------------------------
+        # Translation database & script parsing: extracts translated lines
+        # from compiled .rpyc / source .rpy files and translator strings.
+        # ------------------------------------------------------------------
         def _extract_stmts(self, stmts, target_langs):
             if not stmts:
                 return
@@ -518,7 +573,8 @@ init 999 python:
             flush_say()
 
         def init_all(self):
-            self.log(u"=== Bilingual OSD v8.6 Log Start ===")
+            """Scan fonts, detect installed languages and build the translation DB."""
+            self.log(u"=== Bilingual OSD v{} Log Start ===".format(_UB_VERSION))
             self.scan_system_fonts()
 
             langs = set()
@@ -644,6 +700,9 @@ init 999 python:
                 self.log(u"DB [{}]: dialogue={}, strings={}".format(
                     l, len(self.dialogue_db[l]), len(self.string_db[l])))
 
+        # ------------------------------------------------------------------
+        # Text formatting: lookup, quote handling and dual-line rendering.
+        # ------------------------------------------------------------------
         def lookup_lang_key(self, key, tid, raw_what):
             if not key or key == "none":
                 return u""
@@ -714,6 +773,7 @@ init 999 python:
             return t
 
         def format_pair(self, tid, raw_what, prefix=u"", suffix=u""):
+            """Render the original line plus its translation as styled dual lines."""
             cfg = self.get_active_cfg()
             top_key = cfg.get("top_lang", "none")
             bot_key = cfg.get("bot_lang", "none")
@@ -747,11 +807,19 @@ init 999 python:
             return u"\n".join(styled_lines)
 
         def build_text(self, who, what):
+            """Main entry hooked into say(): returns bilingual text, or the original."""
             if not self.has_any_translation or not isinstance(what, _ub_string_types):
                 return what
 
             raw_what = _ub_to_text(what)
-            tid = self.current_say_tid or getattr(renpy.game.context(), "translate_identifier", None)
+            tid = self.current_say_tid
+            if not tid:
+                # Fallback: read the translate identifier off the active context.
+                # Wrapped in try/except because context() may fail during rollback.
+                try:
+                    tid = getattr(renpy.game.context(), "translate_identifier", None)
+                except Exception:
+                    tid = None
 
             prefix, suffix = self._extract_speaker_quotes(who)
 
@@ -805,6 +873,7 @@ init 999 python:
             return u"\n".join(lines) if lines else u"(All Subtitles Hidden)"
 
         def hook(self, obj, name):
+            """Monkey-patch decorator: wraps obj.name, keeping the original for unhook()."""
             if not hasattr(obj, name):
                 return lambda f: f
             orig = getattr(obj, name)
@@ -818,6 +887,7 @@ init 999 python:
             return decorator
 
         def unhook(self):
+            """Restore every patched method to its original implementation."""
             while self.hooked:
                 obj, name, orig = self.hooked.pop()
                 setattr(obj, name, orig)
@@ -839,6 +909,9 @@ style _ub_panel_frame is default:
     padding (0, 0)
     margin (0, 0)
 
+# ----------------------------------------------------------------------
+# UI layer: global hotkey listener + resolution-adaptive settings panel.
+# ----------------------------------------------------------------------
 screen _ub_hotkey_listener():
     zorder 990
     if _UB.has_any_translation:
@@ -888,7 +961,8 @@ screen _ub_osd_panel():
         _sz_btn = _s(15)
         _sz_arrow = _s(14)
 
-        # Exact relative positions inside the centered frame's fit_first fixed container
+        # Exact relative positions inside the centered frame's fit_first fixed container.
+        # The -_s(3) / -_s(10) tweaks optically align dropdown edges with the button text.
         _dd_x_lang = _pad_card_x + _w_lbl_lang + _sp_row - _s(3)
         _dd_x_font = _pad_card_x + _w_lbl_lang + _sp_row - _s(10) + _w_btn_lang + _sp_row + _w_lbl_font + _sp_row
         _dd_y_top = _s(28) + _sp_main + _h_preview + _sp_main + _pad_card_y + _s(22) + _sp_card + _h_btn
@@ -1337,7 +1411,7 @@ screen _ub_osd_panel():
                         background "#1C1F26"
                         vbox:
                             spacing 0
-                            for f_label, f_vars in _UB.available_fonts:
+                            for f_label, _ub_f_vars in _UB.available_fonts:
                                 textbutton "[f_label]":
                                     style "_ub_panel_button"
                                     xfill True
@@ -1406,7 +1480,7 @@ screen _ub_osd_panel():
                         background "#1C1F26"
                         vbox:
                             spacing 0
-                            for f_label, f_vars in _UB.available_fonts:
+                            for f_label, _ub_f_vars in _UB.available_fonts:
                                 textbutton "[f_label]":
                                     style "_ub_panel_button"
                                     xfill True
@@ -1421,11 +1495,14 @@ screen _ub_osd_panel():
                                         text_font _UB_UI_FONT
                                     action Function(_UB.select_font, "bot", f_label)
 
+# ======================================================================
+# Hook injection: activate the MOD once translation scanning is done.
+# ======================================================================
 init 1000 python:
     _UB.init_all()
 
     if _UB.has_any_translation:
-        _UB_UI_FONT, _ub_tmp1, _ub_tmp2 = _UB.resolve_font_variant(_UB.get_default_font_label(), False, False)
+        _UB_UI_FONT, _ub_unused1, _ub_unused2 = _UB.resolve_font_variant(_UB.get_default_font_label(), False, False)
 
         if "_ub_hotkey_listener" not in config.overlay_screens:
             config.overlay_screens.append("_ub_hotkey_listener")

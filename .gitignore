@@ -1,0 +1,26 @@
+# Ren'Py compiled bytecode & caches
+*.rpyc
+*.rpyb
+cache/
+log/
+saves/
+
+# In-game runtime diagnostics
+ub_debug.txt
+tracebacks.txt
+errors.txt
+
+# Python bytecode
+__pycache__/
+*.pyo
+
+# Local-only workflow files (internal docs, kept out of the public repo)
+PROJECT_STATE.md
+.clineignore
+.tmp/
+temp/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+*.swp
