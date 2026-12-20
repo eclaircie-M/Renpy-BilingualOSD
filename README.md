@@ -2,7 +2,7 @@
 
 A plug-and-play bilingual subtitle mod for **Ren'Py 7.x and 8.x** games. It displays two customizable language lines at once without modifying any original game scripts, and supports any language combination installed in the game.
 
-**Current version: v1.0.2** — Zero Save Pollution & Overwrite Save Stability edition.
+**Current version: v1.0.3** — Fix NameError caused by unescaped bracket tags (e.g. [prep]) in translated lines while preserving valid Ren'Py variable interpolations.
 
 ## 1. Features
 
