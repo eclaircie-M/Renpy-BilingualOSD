@@ -1,5 +1,5 @@
 # ┌──────┬────────────────────────────────────────────────────────────────────────────────┬────────────┐
-# │ MOD  │ Bilingual OSD v1.0.2 (Zero Save Pollution & Native Object Base Edition)        │ 2026-12-18 │
+# │ MOD  │ Bilingual OSD v1.0.3 (Safe Bracket Interpolation Edition)                     │ 2026-12-20 │
 # └──────┴────────────────────────────────────────────────────────────────────────────────┴────────────┘
 
 init 999 python:
@@ -23,7 +23,7 @@ init 999 python:
         import __builtin__ as _ub_builtins
     _ub_raw_object = _ub_builtins.object
 
-    _UB_VERSION = u"1.0.2"
+    _UB_VERSION = u"1.0.3"
 
     _UB_IS_PY2 = getattr(renpy, "PY2", _ub_sys.version_info[0] < 3)
     _ub_text_type = unicode if _UB_IS_PY2 else str
@@ -820,6 +820,30 @@ init 999 python:
                 return prefix + raw_what + suffix
             return u"\n".join(styled_lines)
 
+        def _sanitize_interpolations(self, text):
+            """Escape any [expr] interpolation that would fail in renpy.store."""
+            if not text or u"[" not in text:
+                return text
+
+            store_dict = getattr(renpy.store, "__dict__", {})
+            pattern = _ub_re.compile(r'(?<!\[)\[([^\[\]\n]+)\](?!\])')
+
+            def _repl(m):
+                raw_expr = m.group(1)
+                expr = raw_expr.split(u"!")[0].strip()
+                if not expr:
+                    return u"[[" + raw_expr + u"]]"
+                try:
+                    renpy.python.py_eval(expr, {}, store_dict)
+                    return m.group(0)
+                except Exception:
+                    return u"[[" + raw_expr + u"]]"
+
+            try:
+                return pattern.sub(_repl, text)
+            except Exception:
+                return text
+
         def build_text(self, who, what):
             """Main entry hooked into say(): returns bilingual text, or the original."""
             if not self.has_any_translation or not isinstance(what, _ub_string_types):
@@ -842,7 +866,9 @@ init 999 python:
             self.last_preview_prefix = prefix
             self.last_preview_suffix = suffix
 
-            final_text = self.format_pair(tid, raw_what, prefix, suffix)
+            final_text = self._sanitize_interpolations(
+                self.format_pair(tid, raw_what, prefix, suffix)
+            )
 
             if self.say_count < 5:
                 self.say_count += 1
@@ -850,6 +876,7 @@ init 999 python:
                     self.say_count, tid, prefix, suffix, final_text.replace(u"\n", u" / ")))
 
             return final_text
+
 
         def get_preview_text(self):
             cfg = self.get_active_cfg()
