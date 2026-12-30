@@ -1,5 +1,5 @@
 # ┌──────┬────────────────────────────────────────────────────────────────────────────────┬────────────┐
-# │ MOD  │ Bilingual OSD v1.0.3 (Safe Bracket Interpolation Edition)                     │ 2026-12-20 │
+# │ MOD  │ Bilingual OSD v1.0.4 (Wheel Down Advance Edition)                            │ 2026-12-30 │
 # └──────┴────────────────────────────────────────────────────────────────────────────────┴────────────┘
 
 init 999 python:
@@ -23,7 +23,7 @@ init 999 python:
         import __builtin__ as _ub_builtins
     _ub_raw_object = _ub_builtins.object
 
-    _UB_VERSION = u"1.0.3"
+    _UB_VERSION = u"1.0.4"
 
     _UB_IS_PY2 = getattr(renpy, "PY2", _ub_sys.version_info[0] < 3)
     _ub_text_type = unicode if _UB_IS_PY2 else str
@@ -159,6 +159,7 @@ init 999 python:
         def __init__(self):
             self.log_path = _ub_os.path.join(renpy.config.basedir, "ub_debug.txt")
             self.logs = []
+            self._ub_log_cleared = False
             self.hooked = []
 
             self.cn_lang = None
@@ -180,6 +181,10 @@ init 999 python:
             self.last_preview_suffix = u""
 
             self.open_dropdown = None
+            # True only when *we* added mousedown_5 to config.keymap["dismiss"];
+            # lets _apply_wheel_advance() restore the game's original binding
+            # instead of removing a pre-existing one.
+            self._wheel_advance_bound = False
 
             self.err_count = 0
             self.say_count = 0
@@ -195,6 +200,7 @@ init 999 python:
                 "bot_size": -3,
                 "bot_bold": False,
                 "bot_italic": False,
+                "wheel_advance": False,
             }
 
         def __getstate__(self):
@@ -226,10 +232,21 @@ init 999 python:
             self.__init__()
 
         def log(self, msg):
-            self.logs.append(_ub_to_text(msg))
+            msg_text = _ub_to_text(msg)
+            self.logs.append(msg_text)
+            if len(self.logs) > 200:
+                self.logs = self.logs[-200:]
             try:
-                with _ub_io.open(self.log_path, "w", encoding="utf-8") as f:
-                    f.write(u"\n".join(self.logs))
+                # Truncate once at startup, then append only the new
+                # entry (O(1) per log call, instead of rewriting the
+                # whole buffer on every call).
+                if not self._ub_log_cleared:
+                    with _ub_io.open(self.log_path, "w", encoding="utf-8") as f:
+                        f.write(msg_text)
+                    self._ub_log_cleared = True
+                else:
+                    with _ub_io.open(self.log_path, "a", encoding="utf-8") as f:
+                        f.write(u"\n" + msg_text)
             except Exception:
                 pass
 
@@ -364,6 +381,7 @@ init 999 python:
                 "bot_size": -3,
                 "bot_bold": False,
                 "bot_italic": False,
+                "wheel_advance": False,
             }
 
         def load_or_init_persistent_cfg(self):
@@ -372,6 +390,9 @@ init 999 python:
             if not isinstance(saved, dict):
                 saved = getattr(renpy.game.persistent, "_ub_game_cfg_v7", None)
             if isinstance(saved, dict):
+                # Non-destructive migration: saved dicts from older versions
+                # lack "wheel_advance"; merging over defaults fills it with
+                # False instead of discarding the whole saved config.
                 merged = dict(default_cfg)
                 merged.update(saved)
                 valid_langs = set(self.lang_choices)
@@ -390,6 +411,46 @@ init 999 python:
             else:
                 self.cfg = default_cfg
                 self.save_persistent_cfg()
+            # Restore the persisted wheel setting on startup (panel is
+            # closed, so the binding must be live, not suspended).
+            self._apply_wheel_advance(panel_open=False)
+
+        def _apply_wheel_advance(self, panel_open=False):
+            """Map wheel-down (mousedown_5) onto ``dismiss`` only when enabled.
+
+            ``mousedown_5`` stays in ``config.keymap["rollforward"]`` untouched,
+            so after rolling back with the wheel, rolling down first rolls
+            forward to the latest line and only then dismisses to advance.
+            While the settings panel is open the binding is suspended, so
+            scrolling a dropdown never advances the background dialogue.
+            """
+            enabled = bool(self.get_active_cfg().get("wheel_advance", False)) and not panel_open
+            try:
+                dismiss = config.keymap.get("dismiss")
+                if dismiss is None:
+                    return
+                if enabled:
+                    if "mousedown_5" not in dismiss:
+                        dismiss.append("mousedown_5")
+                        self._wheel_advance_bound = True
+                        renpy.clear_keymap_cache()
+                elif self._wheel_advance_bound:
+                    # Only remove what we added; a pre-existing binding
+                    # (if the game ever had one) is left untouched.
+                    if "mousedown_5" in dismiss:
+                        dismiss.remove("mousedown_5")
+                        renpy.clear_keymap_cache()
+                    self._wheel_advance_bound = False
+            except Exception as e:
+                self.log(u"Wheel advance apply err: {}".format(e))
+
+        def toggle_wheel_advance(self):
+            self.get_active_cfg()
+            self.open_dropdown = None
+            self.cfg["wheel_advance"] = not bool(self.cfg.get("wheel_advance", False))
+            self.save_persistent_cfg()
+            # Panel is still open: keep the binding suspended until close.
+            self._apply_wheel_advance(panel_open=True)
 
         def save_persistent_cfg(self):
             try:
@@ -402,6 +463,9 @@ init 999 python:
             self.open_dropdown = None
             self.cfg = self.build_default_cfg()
             self.save_persistent_cfg()
+            # Panel is still open: suspend the (reset-to-False) binding
+            # until the panel closes.
+            self._apply_wheel_advance(panel_open=True)
             try:
                 renpy.restart_interaction()
             except Exception:
@@ -411,6 +475,8 @@ init 999 python:
             self.open_dropdown = None
             self.save_persistent_cfg()
             renpy.hide_screen("_ub_osd_panel")
+            # Panel is gone: restore the persisted wheel binding.
+            self._apply_wheel_advance(panel_open=False)
 
         def apply_and_close(self):
             self.close_panel()
@@ -828,13 +894,19 @@ init 999 python:
             store_dict = getattr(renpy.store, "__dict__", {})
             pattern = _ub_re.compile(r'(?<!\[)\[([^\[\]\n]+)\](?!\])')
 
+            # Provide the real builtins module as eval globals so
+            # legitimate built-in calls (len(), str(), ...) are not
+            # mistaken for invalid interpolations. _ub_builtins is
+            # builtins on Py3 and __builtin__ on Py2.
+            _ub_eval_globals = {"__builtins__": _ub_builtins}
+
             def _repl(m):
                 raw_expr = m.group(1)
                 expr = raw_expr.split(u"!")[0].strip()
                 if not expr:
                     return u"[[" + raw_expr + u"]]"
                 try:
-                    renpy.python.py_eval(expr, {}, store_dict)
+                    renpy.python.py_eval(expr, _ub_eval_globals, store_dict)
                     return m.group(0)
                 except Exception:
                     return u"[[" + raw_expr + u"]]"
@@ -849,33 +921,37 @@ init 999 python:
             if not self.has_any_translation or not isinstance(what, _ub_string_types):
                 return what
 
-            raw_what = _ub_to_text(what)
-            tid = self.current_say_tid
-            if not tid:
-                # Fallback: read the translate identifier off the active context.
-                # Wrapped in try/except because context() may fail during rollback.
-                try:
-                    tid = getattr(renpy.game.context(), "translate_identifier", None)
-                except Exception:
-                    tid = None
+            try:
+                raw_what = _ub_to_text(what)
+                tid = self.current_say_tid
+                if not tid:
+                    # Fallback: read the translate identifier off the active context.
+                    # Wrapped in try/except because context() may fail during rollback.
+                    try:
+                        tid = getattr(renpy.game.context(), "translate_identifier", None)
+                    except Exception:
+                        tid = None
 
-            prefix, suffix = self._extract_speaker_quotes(who)
+                prefix, suffix = self._extract_speaker_quotes(who)
 
-            self.last_preview_tid = tid
-            self.last_preview_raw = raw_what
-            self.last_preview_prefix = prefix
-            self.last_preview_suffix = suffix
+                self.last_preview_tid = tid
+                self.last_preview_raw = raw_what
+                self.last_preview_prefix = prefix
+                self.last_preview_suffix = suffix
 
-            final_text = self._sanitize_interpolations(
-                self.format_pair(tid, raw_what, prefix, suffix)
-            )
+                final_text = self._sanitize_interpolations(
+                    self.format_pair(tid, raw_what, prefix, suffix)
+                )
 
-            if self.say_count < 5:
-                self.say_count += 1
-                self.log(u"[Say #{}] tid={} | quote=({},{}) | out={}".format(
-                    self.say_count, tid, prefix, suffix, final_text.replace(u"\n", u" / ")))
+                if self.say_count < 5:
+                    self.say_count += 1
+                    self.log(u"[Say #{}] tid={} | quote=({},{}) | out={}".format(
+                        self.say_count, tid, prefix, suffix, final_text.replace(u"\n", u" / ")))
 
-            return final_text
+                return final_text
+            except Exception:
+                # Never break dialogue: fall back to the original text.
+                return what
 
 
         def get_preview_text(self):
@@ -978,6 +1054,10 @@ screen _ub_osd_panel():
 
     python:
         _ub_cur = renpy._ub_osd.get_active_cfg()
+        # Suspend the wheel-down binding while the panel is displayed, so
+        # wheel scrolling (dropdowns) never advances background dialogue.
+        # Restored by close_panel() once the panel is hidden.
+        renpy._ub_osd._apply_wheel_advance(panel_open=True)
         _ub_preview_str = renpy._ub_osd.get_preview_text()
         _ub_top_lang_str = renpy._ub_osd.get_lang_display(_ub_cur["top_lang"])
         _ub_bot_lang_str = renpy._ub_osd.get_lang_display(_ub_cur["bot_lang"])
@@ -985,6 +1065,7 @@ screen _ub_osd_panel():
         _ub_bot_font_str = _ub_cur["bot_font"]
         _ub_top_sz_str = u"{:+d}".format(int(_ub_cur["top_size"]))
         _ub_bot_sz_str = u"{:+d}".format(int(_ub_cur["bot_size"]))
+        _ub_wheel_on = bool(_ub_cur.get("wheel_advance", False))
 
         _s = _ub_px
 
@@ -1377,6 +1458,62 @@ screen _ub_osd_panel():
                                     text_font _UB_UI_FONT
                                 action Function(renpy._ub_osd.toggle_flag, "bot", "italic")
 
+                # Global: Wheel Down Advance segmented switch (pure code, no
+                # images). Card matching the Top/Bottom cards above: same
+                # fill width, background and inner padding. The track sits
+                # at the right; either half toggles the setting.
+                frame:
+                    style "_ub_panel_frame"
+                    xfill True
+                    padding (_pad_card_x, _pad_card_y)
+                    background "#22252C"
+                    hbox:
+                        xfill True
+                        text u"Wheel Down Advance:":
+                            style "_ub_panel_text"
+                            xalign 0.0
+                            yalign 0.5
+                            size _sz_lbl
+                            color "#CCCCCC"
+                            if _UB_UI_FONT:
+                                font _UB_UI_FONT
+                        frame:
+                            style "_ub_panel_frame"
+                            xalign 1.0
+                            yalign 0.5
+                            padding (_s(3), _s(3))
+                            background "#14161A"
+                            hbox:
+                                spacing _s(2)
+                                textbutton u"OFF":
+                                    style "_ub_panel_button"
+                                    xsize _s(48)
+                                    ysize _s(28)
+                                    padding (_s(4), _s(2))
+                                    background ("#4A505E" if not _ub_wheel_on else None)
+                                    hover_background "#4A505E"
+                                    text_style "_ub_panel_text"
+                                    text_size _sz_lbl
+                                    text_bold (not _ub_wheel_on)
+                                    text_color ("#FFFFFF" if not _ub_wheel_on else "#707684")
+                                    if _UB_UI_FONT:
+                                        text_font _UB_UI_FONT
+                                    action Function(renpy._ub_osd.toggle_wheel_advance)
+                                textbutton u"ON":
+                                    style "_ub_panel_button"
+                                    xsize _s(48)
+                                    ysize _s(28)
+                                    padding (_s(4), _s(2))
+                                    background ("#0078D7" if _ub_wheel_on else None)
+                                    hover_background "#0078D7"
+                                    text_style "_ub_panel_text"
+                                    text_size _sz_lbl
+                                    text_bold _ub_wheel_on
+                                    text_color ("#FFFFFF" if _ub_wheel_on else "#707684")
+                                    if _UB_UI_FONT:
+                                        text_font _UB_UI_FONT
+                                    action Function(renpy._ub_osd.toggle_wheel_advance)
+
                 # Footer: Reset Default on Left, Apply (Close) on Right
                 hbox:
                     xfill True
@@ -1460,22 +1597,30 @@ screen _ub_osd_panel():
                         xfill True
                         padding (0, 2)
                         background "#1C1F26"
-                        vbox:
-                            spacing 0
-                            for f_label, _ub_f_vars in renpy._ub_osd.available_fonts:
-                                textbutton "[f_label]":
-                                    style "_ub_panel_button"
-                                    xfill True
-                                    ysize _h_dd_item
-                                    padding (_s(10), _s(4))
-                                    background ("#0078D7" if _ub_cur["top_font"] == f_label else "#1C1F26")
-                                    hover_background "#2B5B84"
-                                    text_style "_ub_panel_text"
-                                    text_size _sz_btn
-                                    text_color "#FFFFFF"
-                                    if _UB_UI_FONT:
-                                        text_font _UB_UI_FONT
-                                    action Function(renpy._ub_osd.select_font, "top", f_label)
+                        viewport:
+                            xsize (_w_btn_font - 2)
+                            ysize min(_h_dd_max, len(renpy._ub_osd.available_fonts) * _h_dd_item)
+                            scrollbars "vertical"
+                            mousewheel True
+                            vscrollbar_xsize max(4, _s(6))
+                            vscrollbar_base_bar "#2A2E38"
+                            vscrollbar_thumb "#6E7681"
+                            vbox:
+                                spacing 0
+                                for f_label, _ub_f_vars in renpy._ub_osd.available_fonts:
+                                    textbutton "[f_label]":
+                                        style "_ub_panel_button"
+                                        xfill True
+                                        ysize _h_dd_item
+                                        padding (_s(10), _s(4))
+                                        background ("#0078D7" if _ub_cur["top_font"] == f_label else "#1C1F26")
+                                        hover_background "#2B5B84"
+                                        text_style "_ub_panel_text"
+                                        text_size _sz_btn
+                                        text_color "#FFFFFF"
+                                        if _UB_UI_FONT:
+                                            text_font _UB_UI_FONT
+                                        action Function(renpy._ub_osd.select_font, "top", f_label)
 
             elif renpy._ub_osd.open_dropdown == "bot_lang":
                 frame:
@@ -1529,22 +1674,30 @@ screen _ub_osd_panel():
                         xfill True
                         padding (0, 2)
                         background "#1C1F26"
-                        vbox:
-                            spacing 0
-                            for f_label, _ub_f_vars in renpy._ub_osd.available_fonts:
-                                textbutton "[f_label]":
-                                    style "_ub_panel_button"
-                                    xfill True
-                                    ysize _h_dd_item
-                                    padding (_s(10), _s(4))
-                                    background ("#0078D7" if _ub_cur["bot_font"] == f_label else "#1C1F26")
-                                    hover_background "#2B5B84"
-                                    text_style "_ub_panel_text"
-                                    text_size _sz_btn
-                                    text_color "#FFFFFF"
-                                    if _UB_UI_FONT:
-                                        text_font _UB_UI_FONT
-                                    action Function(renpy._ub_osd.select_font, "bot", f_label)
+                        viewport:
+                            xsize (_w_btn_font - 2)
+                            ysize min(_h_dd_max, len(renpy._ub_osd.available_fonts) * _h_dd_item)
+                            scrollbars "vertical"
+                            mousewheel True
+                            vscrollbar_xsize max(4, _s(6))
+                            vscrollbar_base_bar "#2A2E38"
+                            vscrollbar_thumb "#6E7681"
+                            vbox:
+                                spacing 0
+                                for f_label, _ub_f_vars in renpy._ub_osd.available_fonts:
+                                    textbutton "[f_label]":
+                                        style "_ub_panel_button"
+                                        xfill True
+                                        ysize _h_dd_item
+                                        padding (_s(10), _s(4))
+                                        background ("#0078D7" if _ub_cur["bot_font"] == f_label else "#1C1F26")
+                                        hover_background "#2B5B84"
+                                        text_style "_ub_panel_text"
+                                        text_size _sz_btn
+                                        text_color "#FFFFFF"
+                                        if _UB_UI_FONT:
+                                            text_font _UB_UI_FONT
+                                        action Function(renpy._ub_osd.select_font, "bot", f_label)
 
 # ======================================================================
 # Hook injection: activate the MOD once translation scanning is done.
