@@ -30,6 +30,20 @@ Displays two language lines for every dialogue line in Ren'Py 7.x and 8.x games.
 | `Esc` / background click | Close panel |
 | Mouse wheel | Scroll dropdowns; advances dialogue only when Wheel Down Advance is ON and the panel is closed |
 
+## Sample Preview
+
+### Eternum (CN-FR)
+<img width="720" alt="Eternum" src="https://github.com/user-attachments/assets/5cca3b1d-fde4-45ee-9327-c45dc8c4b9e3" />
+
+### My Best Deal (CN-EN)
+<img width="720" alt="My Best Deal" src="https://github.com/user-attachments/assets/2840532c-7949-4478-acd0-7386fd9f8ff3" />
+
+### Reclaiming the Lost (EN-JP)
+<img width="720" alt="Reclaiming the Lost" src="https://github.com/user-attachments/assets/637b59e1-0374-4749-873e-fec8f30a3a70" />
+
+### FreshWomen (ES-EN)
+<img width="720" alt="FreshWomen" src="https://github.com/user-attachments/assets/d233d90a-2c55-4543-b093-d91c423956c8" />
+
 ## Troubleshooting
 
 Check `ub_debug.txt` in the game root. `Only default language detected, patch inactive.` means no translations were found in `game/tl/`. `DB [<lang>]: dialogue=0` means the pack covers UI only.
