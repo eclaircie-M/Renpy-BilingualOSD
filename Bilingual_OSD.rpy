@@ -179,6 +179,7 @@ init 999 python:
             self.current_say_who = None
             self._top_fx_quota = 0
             self._top_fx_quota_init = 0
+            self._in_custom_tag = 0
             self._top_plain_chars = set()
             self._bot_plain_chars = set()
             self.last_preview_tid = None
@@ -224,6 +225,35 @@ init 999 python:
             keeps the object fully stateless with respect to Ren'Py saves.
             """
             return {}
+        def _wrap_custom_tags(self):
+            """Idempotently wrap ``config.custom_text_tags`` callables so that
+            Texts built inside a dynamic effect (``{sc}``, ``{jitter}``,
+            ...) are marked via ``_in_custom_tag``. Already-wrapped
+            functions are skipped, so repeated calls (startup + every
+            ``apply_custom_tags``) only wrap late-loaded translation
+            patches once."""
+            try:
+                tags = getattr(renpy.config, "custom_text_tags", None) or {}
+            except Exception:
+                return
+            def _ub_make_wrapper(_fn):
+                def _ub_tag_wrapper(*args, **kwargs):
+                    renpy._ub_osd._in_custom_tag += 1
+                    try:
+                        return _fn(*args, **kwargs)
+                    finally:
+                        renpy._ub_osd._in_custom_tag -= 1
+                _ub_tag_wrapper._ub_wrapped = True
+                return _ub_tag_wrapper
+            for tag_name, fn in list(tags.items()):
+                if not callable(fn) or getattr(fn, "_ub_wrapped", False):
+                    continue
+                try:
+                    renpy.config.custom_text_tags[tag_name] = _ub_make_wrapper(fn)
+                except Exception:
+                    pass
+
+
 
         def __setstate__(self, state):
             """Restore a blank, hook-free state on unpickling.
@@ -1763,6 +1793,7 @@ init 1000 python:
     renpy._ub_osd.init_all()
 
     if renpy._ub_osd.has_any_translation:
+        renpy._ub_osd._wrap_custom_tags()
         _UB_UI_FONT, _ub_unused1, _ub_unused2 = renpy._ub_osd.resolve_font_variant(u"Seg" + u"oe UI", False, False)
 
         @renpy._ub_osd.hook(renpy.text.text.Text, "__init__")
@@ -1771,6 +1802,8 @@ init 1000 python:
                 kwargs["substitute"] = False
             orig_init(self, *args, **kwargs)
             try:
+                if getattr(renpy._ub_osd, "_in_custom_tag", 0) <= 0:
+                    return
                 if not hasattr(self, "style"):
                     return
                 _ub_style_text = _ub_to_text(getattr(self.style, "name", u""))
@@ -1778,19 +1811,6 @@ init 1000 python:
                     return
                 # Preview now uses _ub_panel_text and is blocked by the
                 # _ub_panel check above; it needs no hook routing.
-                try:
-                    scr = renpy.display.screen.current_screen()
-                except Exception:
-                    return
-                if scr is not None:
-                    if getattr(scr, "screen_name", None) not in ("say", "nvl", "_ub_osd_panel"):
-                        return
-                else:
-                    # Render stage (ScareText creates single-char Texts
-                    # during render()): current_screen() is None, so
-                    # only guard against the main menu here.
-                    if getattr(renpy.game.context(), "main_menu", False):
-                        return
                 raw_t = u""
                 if args:
                     if isinstance(args[0], _ub_string_types):
@@ -1836,6 +1856,7 @@ init 1000 python:
 
         @renpy._ub_osd.hook(renpy.text.text.Text, "apply_custom_tags")
         def _ub_apply_custom_tags(orig_apply, self, tokens, *args, **kwargs):
+            renpy._ub_osd._wrap_custom_tags()
             # Redraws do not re-call Text.__init__; apply_custom_tags
             # rebuilds ScareText children instead, so reset the quota
             # template before each effect build (dialogue only).
@@ -1846,8 +1867,15 @@ init 1000 python:
                     renpy._ub_osd._top_fx_quota = renpy._ub_osd._top_fx_quota_init
             except Exception:
                 pass
-            # apply_custom_tags is a @staticmethod: orig takes only tokens.
-            return orig_apply(tokens, *args, **kwargs)
+            # apply_custom_tags may be an instance method
+            # def apply_custom_tags(self, tokens) in some Ren'Py 7/8
+            # sub-versions, or a @staticmethod taking only tokens in
+            # others. Try the instance form first; fall back to the
+            # static form on TypeError.
+            try:
+                return orig_apply(self, tokens, *args, **kwargs)
+            except TypeError:
+                return orig_apply(tokens, *args, **kwargs)
 
 
         if "_ub_hotkey_listener" not in config.overlay_screens:
