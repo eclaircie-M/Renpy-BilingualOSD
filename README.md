@@ -2,7 +2,7 @@
 
 Displays two language lines for every dialogue line in Ren'Py 7.x and 8.x games. Single file, no game script changes.
 
-**Current version: v1.0.4** — Wheel Down Advance edition.
+**Current version: v1.0.5** — Kinetic Text Font Routing edition.
 
 ## Features
 
@@ -27,8 +27,7 @@ Displays two language lines for every dialogue line in Ren'Py 7.x and 8.x games.
 | Key | Action |
 | --- | --- |
 | `Home` | Toggle settings panel |
-| `Esc` / background click | Close panel |
-| Mouse wheel | Scroll dropdowns; advances dialogue only when Wheel Down Advance is ON and the panel is closed |
+
 
 ## Sample Preview
 
@@ -50,6 +49,8 @@ Check `ub_debug.txt` in the game root. `Only default language detected, patch in
 
 ## Change History
 
+* **v1.0.5** — Fixed missing CJK characters, full-width punctuation, and Western accented letters inside kinetic/animated text tags (`{sc}`, `{jitter}`, etc.) across all language pairs via unified character-set and effect-quota font routing with runtime variable expansion.
+  * Isolated subtitle font routing from game menus, `centered` artistic text, and the settings panel UI (locked to `Segoe UI`), and stripped effect tags in the live preview box for instant font previewing.
 * **v1.0.4** — Wheel Down Advance: optional segmented ON/OFF switch (default OFF) mapping wheel-down to `dismiss` while keeping `rollforward`; suspended while the panel is open.
 * **v1.0.3** — Safe Bracket Interpolation.
 * **v1.0.2** — Zero Save Pollution & Overwrite Save Stability.

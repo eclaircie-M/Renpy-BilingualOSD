@@ -1,5 +1,5 @@
 # ┌──────┬────────────────────────────────────────────────────────────────────────────────┬────────────┐
-# │ MOD  │ Bilingual OSD v1.0.4 (Wheel Down Advance Edition)                            │ 2026-12-30 │
+# │ MOD  │ Bilingual OSD v1.0.5 (Kinetic Text Font Routing Edition)                   │ 2026-12-31 │
 # └──────┴────────────────────────────────────────────────────────────────────────────────┴────────────┘
 
 init 999 python:
@@ -8,6 +8,7 @@ init 999 python:
     import io as _ub_io
     import re as _ub_re
     import pickle as _ub_pickle
+    import copy as _ub_copy
 
     # Grab the genuine native object base class. Inside an `init python` block
     # Ren'Py replaces the builtin `object` with renpy.revertable.RevertableObject,
@@ -23,7 +24,7 @@ init 999 python:
         import __builtin__ as _ub_builtins
     _ub_raw_object = _ub_builtins.object
 
-    _UB_VERSION = u"1.0.4"
+    _UB_VERSION = u"1.0.5"
 
     _UB_IS_PY2 = getattr(renpy, "PY2", _ub_sys.version_info[0] < 3)
     _ub_text_type = unicode if _UB_IS_PY2 else str
@@ -175,6 +176,11 @@ init 999 python:
             self.dialogue_db = {}
             self.string_db = {}
             self.current_say_tid = None
+            self.current_say_who = None
+            self._top_fx_quota = 0
+            self._top_fx_quota_init = 0
+            self._top_plain_chars = set()
+            self._bot_plain_chars = set()
             self.last_preview_tid = None
             self.last_preview_raw = u""
             self.last_preview_prefix = u""
@@ -224,12 +230,17 @@ init 999 python:
 
             Ren'Py calls this with the dict returned by ``__getstate__`` when a
             save/rollback snapshot is restored. We re-run ``__init__`` so the
-            instance is reset to clean defaults -- no runtime hooks, no cached
-            translation DB -- while user settings are re-synced from
+            instance is reset to clean defaults -- no cached translation DB --
+            while hook records are preserved (so unhook() still works) and
+            user settings are re-synced from
             ``persistent`` on demand via ``get_active_cfg()``. Any unpicklable
             payload is ignored defensively.
             """
+            # Preserve hook records across unpickling: resetting hooked
+            # would make unhook() a no-op and leak monkey-patches.
+            _ub_hooked = self.hooked
             self.__init__()
+            self.hooked = _ub_hooked
 
         def log(self, msg):
             msg_text = _ub_to_text(msg)
@@ -813,7 +824,9 @@ init 999 python:
 
             font_rel, need_faux_b, need_faux_i = self.resolve_font_variant(font_label, is_bold, is_italic)
 
-            inner = text
+            # Only strip original {font} tags when a replacement font was
+            # resolved; otherwise keep the original text untouched.
+            inner = _ub_re.sub(r'\{/?font(?:=[^}]*)?\}', u"", text) if font_rel else text
             if need_faux_b:
                 inner = u"{b}" + inner + u"{/b}"
             if need_faux_i:
@@ -852,7 +865,31 @@ init 999 python:
                     return t[len(lp):len(t) - len(rp)].strip()
             return t
 
-        def format_pair(self, tid, raw_what, prefix=u"", suffix=u""):
+        def _strip_fx_tags(self, text):
+            """Strip non-standard effect tags ({sc}, {jitter}, ...), keeping
+            only {font}, {size}, {b} and {i} (and their closers)."""
+            if not text or u"{" not in text:
+                return text
+            def _keep(m):
+                name = m.group(1).lstrip(u"/").split(u"=", 1)[0].strip()
+                return m.group(0) if name in (u"font", u"size", u"b", u"i") else u""
+            try:
+                return _ub_re.sub(r'\{([^}]*)\}', _keep, text)
+            except Exception:
+                return text
+
+        def _expand_interpolations(self, text):
+            """Expand any [var] interpolation (generic, no hard-coded names)
+            after sanitizing, so char-set / quota stats match the text
+            actually rendered. Falls back to the original on failure."""
+            if not text or u"[" not in text:
+                return text
+            try:
+                return _ub_to_text(renpy.substitutions.substitute(self._sanitize_interpolations(text))[0])
+            except Exception:
+                return text
+
+        def format_pair(self, tid, raw_what, prefix=u"", suffix=u"", strip_fx=False):
             """Render the original line plus its translation as styled dual lines."""
             cfg = self.get_active_cfg()
             top_key = cfg.get("top_lang", "none")
@@ -875,6 +912,27 @@ init 999 python:
 
             t1_clean = self._strip_outer_quotes(t1, prefix, suffix) if t1 else u""
             t2_clean = self._strip_outer_quotes(t2, prefix, suffix) if t2 else u""
+            if strip_fx:
+                t1_clean = self._strip_fx_tags(t1_clean)
+                t2_clean = self._strip_fx_tags(t2_clean)
+            else:
+                # Record tag-stripped plain char sets for both lines and
+                # the top-line effect quota template, using interpolation-
+                # expanded text so [var] values (any name, any player
+                # name) match the rendered single chars exactly.
+                _ub_t1_exp = self._expand_interpolations(t1_clean)
+                _ub_t2_exp = self._expand_interpolations(t2_clean)
+                self._top_plain_chars = set(_ub_re.sub(r'\{[^}]*\}', u"", _ub_t1_exp))
+                self._bot_plain_chars = set(_ub_re.sub(r'\{[^}]*\}', u"", _ub_t2_exp))
+                _ub_quota = 0
+                for _ub_m in _ub_re.finditer(r'\{([^}]+)\}(.*?)\{/([^}]+)\}', _ub_t1_exp):
+                    _ub_open = _ub_m.group(1).split(u"=", 1)[0].strip()
+                    _ub_close = _ub_m.group(3).split(u"=", 1)[0].strip()
+                    if _ub_open in (u"font", u"size", u"b", u"i") or _ub_open != _ub_close:
+                        continue
+                    _ub_quota += len(_ub_re.sub(r'\{[^}]*\}', u"", _ub_m.group(2)))
+                self._top_fx_quota_init = _ub_quota
+                self._top_fx_quota = self._top_fx_quota_init
 
             styled_lines = []
             if t1_clean:
@@ -883,7 +941,7 @@ init 999 python:
                 styled_lines.append(self.style_line(t2_clean, "bot", prefix, suffix))
 
             if not styled_lines:
-                return prefix + raw_what + suffix
+                return prefix + (self._strip_fx_tags(raw_what) if strip_fx else raw_what) + suffix
             return u"\n".join(styled_lines)
 
         def _sanitize_interpolations(self, text):
@@ -961,7 +1019,8 @@ init 999 python:
                     self.last_preview_tid,
                     self.last_preview_raw,
                     self.last_preview_prefix,
-                    self.last_preview_suffix
+                    self.last_preview_suffix,
+                    strip_fx=True
                 )
 
             samples = {
@@ -1147,8 +1206,6 @@ screen _ub_osd_panel():
                         style "_ub_panel_text"
                         size _sz_preview
                         color "#F0F0F0"
-                        if _UB_UI_FONT:
-                            font _UB_UI_FONT
 
                 # Top Line Controls
                 frame:
@@ -1706,7 +1763,92 @@ init 1000 python:
     renpy._ub_osd.init_all()
 
     if renpy._ub_osd.has_any_translation:
-        _UB_UI_FONT, _ub_unused1, _ub_unused2 = renpy._ub_osd.resolve_font_variant(renpy._ub_osd.get_default_font_label(), False, False)
+        _UB_UI_FONT, _ub_unused1, _ub_unused2 = renpy._ub_osd.resolve_font_variant(u"Seg" + u"oe UI", False, False)
+
+        @renpy._ub_osd.hook(renpy.text.text.Text, "__init__")
+        def _ub_text_init(orig_init, self, *args, **kwargs):
+            if args and isinstance(args[0], _ub_string_types) and _ub_to_text(args[0]).strip() in (u"[", u"]"):
+                kwargs["substitute"] = False
+            orig_init(self, *args, **kwargs)
+            try:
+                if not hasattr(self, "style"):
+                    return
+                _ub_style_text = _ub_to_text(getattr(self.style, "name", u""))
+                if u"_ub_panel" in _ub_style_text:
+                    return
+                # Preview now uses _ub_panel_text and is blocked by the
+                # _ub_panel check above; it needs no hook routing.
+                try:
+                    scr = renpy.display.screen.current_screen()
+                except Exception:
+                    return
+                if scr is not None:
+                    if getattr(scr, "screen_name", None) not in ("say", "nvl", "_ub_osd_panel"):
+                        return
+                else:
+                    # Render stage (ScareText creates single-char Texts
+                    # during render()): current_screen() is None, so
+                    # only guard against the main menu here.
+                    if getattr(renpy.game.context(), "main_menu", False):
+                        return
+                raw_t = u""
+                if args:
+                    if isinstance(args[0], _ub_string_types):
+                        raw_t = _ub_to_text(args[0])
+                    elif isinstance(args[0], (list, tuple)):
+                        raw_t = u"".join(_ub_to_text(x[0]) if isinstance(x, (list, tuple)) and x else _ub_to_text(x) for x in args[0])
+                has_cjk = any((u"\u3000" <= ch <= u"\u9fff") or (u"\uff00" <= ch <= u"\uffef") for ch in raw_t)
+                who = getattr(renpy._ub_osd, "current_say_who", None)
+                if (who is getattr(renpy.store, "centered", None) or u"centered" in _ub_to_text(getattr(who, "what_style", u"")) or u"centered" in _ub_to_text(getattr(self.style, "name", u""))) and not has_cjk:
+                    return
+                osd = renpy._ub_osd
+                cfg = osd.get_active_cfg()
+                # Unified routing for all language pairs: a char that
+                # only occurs in one line identifies its line; shared
+                # chars fall back to the top-line effect quota.
+                vis = _ub_re.sub(r'\{[^}]*\}', u"", raw_t)
+                _ub_top_only = any((c in getattr(osd, "_top_plain_chars", set()) and c not in getattr(osd, "_bot_plain_chars", set())) for c in vis)
+                _ub_bot_only = any((c in getattr(osd, "_bot_plain_chars", set()) and c not in getattr(osd, "_top_plain_chars", set())) for c in vis)
+                if _ub_top_only:
+                    slot = "top"
+                    osd._top_fx_quota -= max(1, len(vis))
+                elif _ub_bot_only:
+                    slot = "bot"
+                elif getattr(osd, "_top_fx_quota", 0) > 0:
+                    slot = "top"
+                    osd._top_fx_quota -= max(1, len(vis))
+                else:
+                    slot = "bot" if cfg.get("bot_lang", "none") != "none" else "top"
+                fnt, _ub_b, _ub_i = osd.resolve_font_variant(cfg.get(slot + "_font"), bool(cfg.get(slot + "_bold")), bool(cfg.get(slot + "_italic")))
+                if fnt:
+                    # Copy the style first (as in _1): writing font on a
+                    # shared default_style singleton would pollute every
+                    # UI Text in the game. A shallow copy keeps the
+                    # change local to this Text only.
+                    try:
+                        self.style = _ub_copy.copy(self.style)
+                    except Exception:
+                        pass
+                    self.style.font = fnt
+            except Exception:
+                pass
+
+
+        @renpy._ub_osd.hook(renpy.text.text.Text, "apply_custom_tags")
+        def _ub_apply_custom_tags(orig_apply, self, tokens, *args, **kwargs):
+            # Redraws do not re-call Text.__init__; apply_custom_tags
+            # rebuilds ScareText children instead, so reset the quota
+            # template before each effect build (dialogue only).
+            try:
+                _ub_token_text = _ub_to_text(tokens)
+                _ub_has_fx = any(k in _ub_token_text for k in (u"sc", u"jitter", u"rotat", u"wave", u"fade", u"bounce", u"shake", u"pulse", u"explode", u"typewriter", u"glitch", u"rainbow"))
+                if _ub_has_fx and (getattr(renpy._ub_osd, "current_say_who", None) is not None or getattr(renpy._ub_osd, "_top_fx_quota_init", 0) > 0):
+                    renpy._ub_osd._top_fx_quota = renpy._ub_osd._top_fx_quota_init
+            except Exception:
+                pass
+            # apply_custom_tags is a @staticmethod: orig takes only tokens.
+            return orig_apply(tokens, *args, **kwargs)
+
 
         if "_ub_hotkey_listener" not in config.overlay_screens:
             config.overlay_screens.append("_ub_hotkey_listener")
@@ -1741,9 +1883,11 @@ init 1000 python:
                     had_prefix = False
                     had_suffix = False
 
+            renpy._ub_osd.current_say_who = who
             try:
                 return orig_say(who, what, *args, **kwargs)
             finally:
+                renpy._ub_osd.current_say_who = None
                 if had_prefix:
                     try:
                         who.what_prefix = orig_prefix
