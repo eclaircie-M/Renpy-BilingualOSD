@@ -240,7 +240,27 @@ init 999 python:
                 def _ub_tag_wrapper(*args, **kwargs):
                     renpy._ub_osd._in_custom_tag += 1
                     try:
-                        return _fn(*args, **kwargs)
+                        try:
+                            return _fn(*args, **kwargs)
+                        except KeyError:
+                            if len(args) >= 3:
+                                tag_arg, val_arg, contents_arg = args[:3]
+                                if isinstance(contents_arg, (list, tuple)):
+                                    _tag_kind = getattr(renpy, "TEXT_TAG", 2)
+                                    _clean_contents = [
+                                        item for item in contents_arg
+                                        if not (
+                                            isinstance(item, tuple)
+                                            and len(item) == 2
+                                            and item[0] == _tag_kind
+                                            and _ub_to_text(item[1]).lstrip(u"/").split(u"=", 1)[0].strip() == u"font"
+                                        )
+                                    ]
+                                    try:
+                                        return _fn(tag_arg, val_arg, _clean_contents, *args[3:], **kwargs)
+                                    except KeyError:
+                                        return _clean_contents
+                            raise
                     finally:
                         renpy._ub_osd._in_custom_tag -= 1
                 _ub_tag_wrapper._ub_wrapped = True
@@ -861,6 +881,27 @@ init 999 python:
                 inner = u"{b}" + inner + u"{/b}"
             if need_faux_i:
                 inner = u"{i}" + inner + u"{/i}"
+
+            # Auto-close unclosed custom effect tags before wrapping with
+            # the outer {font=...}...{/font}: otherwise Ren'Py swallows
+            # {/font} into the custom tag's contents, crashing add_tags
+            # with KeyError: 'font'. Append missing closers in reverse
+            # (last-opened first) order.
+            _custom_tags = (u"sc", u"bt", u"jitter", u"rotat", u"wave", u"fade",
+                            u"bounce", u"shake", u"pulse", u"explode",
+                            u"typewriter", u"glitch", u"rainbow")
+            _open_order = []
+            for _m in _ub_re.finditer(r'\{([a-zA-Z_][a-zA-Z0-9_]*)(?:=[^}]*)?\}', inner):
+                _name = _m.group(1)
+                if _name in _custom_tags and _name not in _open_order:
+                    _open_order.append(_name)
+            _missing = []
+            for _name in reversed(_open_order):
+                _opens = sum(1 for _m in _ub_re.finditer(r'\{' + _ub_re.escape(_name) + r'(?:=[^}]*)?\}', inner))
+                _closes = inner.count(u"{/" + _name + u"}")
+                _missing.extend([u"{/" + _name + u"}"] * max(0, _opens - _closes))
+            if _missing:
+                inner = inner + u"".join(_missing)
 
             if font_rel:
                 inner = u"{font=" + font_rel + u"}" + inner + u"{/font}"
