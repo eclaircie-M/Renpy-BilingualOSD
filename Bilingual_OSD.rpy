@@ -1896,11 +1896,25 @@ init 1000 python:
 
 
         @renpy._ub_osd.hook(renpy.text.text.Text, "apply_custom_tags")
-        def _ub_apply_custom_tags(orig_apply, self, tokens, *args, **kwargs):
-            renpy._ub_osd._wrap_custom_tags()
+        def _ub_apply_custom_tags(orig_apply, *args, **kwargs):
+            # Handle both call shapes: instance form
+            # self.apply_custom_tags(tokens) (args = [self, tokens]) and
+            # static form Text.apply_custom_tags(tokens) (args = [tokens]).
             # Redraws do not re-call Text.__init__; apply_custom_tags
             # rebuilds ScareText children instead, so reset the quota
             # template before each effect build (dialogue only).
+            if len(args) >= 2:
+                self_obj, tokens = args[0], args[1]
+                rest_args = args[2:]
+                has_self = True
+            elif len(args) == 1:
+                self_obj, tokens = None, args[0]
+                rest_args = ()
+                has_self = False
+            else:
+                return orig_apply(*args, **kwargs)
+
+            renpy._ub_osd._wrap_custom_tags()
             try:
                 _ub_token_text = _ub_to_text(tokens)
                 _ub_has_fx = any(k in _ub_token_text for k in (u"sc", u"jitter", u"rotat", u"wave", u"fade", u"bounce", u"shake", u"pulse", u"explode", u"typewriter", u"glitch", u"rainbow"))
@@ -1908,15 +1922,15 @@ init 1000 python:
                     renpy._ub_osd._top_fx_quota = renpy._ub_osd._top_fx_quota_init
             except Exception:
                 pass
-            # apply_custom_tags may be an instance method
-            # def apply_custom_tags(self, tokens) in some Ren'Py 7/8
-            # sub-versions, or a @staticmethod taking only tokens in
-            # others. Try the instance form first; fall back to the
-            # static form on TypeError.
-            try:
-                return orig_apply(self, tokens, *args, **kwargs)
-            except TypeError:
-                return orig_apply(tokens, *args, **kwargs)
+
+            if has_self:
+                try:
+                    return orig_apply(self_obj, tokens, *rest_args, **kwargs)
+                except TypeError:
+                    return orig_apply(tokens, *rest_args, **kwargs)
+            else:
+                return orig_apply(tokens, *rest_args, **kwargs)
+
 
 
         if "_ub_hotkey_listener" not in config.overlay_screens:
